@@ -78,6 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\start-narai.ps1 -Restart -NoTunnel
 curl.exe http://localhost:14365/qcrd/ping     # ต้องได้ writeEnabled:true + จำนวนเมนู
 curl.exe http://localhost:14365/sheets/ping   # ตาราง 5 ตารางพร้อมไหม
 curl.exe http://localhost:14365/aoringo/ping   # ฐานเฟรนไชส์ Aoringo ต่อได้ไหม + จับคู่ตารางได้อะไร
+curl.exe http://localhost:14365/humlai/ping    # ฐาน HumLaiPOS ต่อได้ไหม + สาขา UHC ผูก outlet แล้วหรือยัง
 ```
 
 เปิด ngrok ชี้ที่ port 14365:
@@ -253,6 +254,9 @@ powershell -ExecutionPolicy Bypass -File .\start-narai.ps1 -Restart
 | GET | `/qcrd/ping` | เช็กการเชื่อมต่อฐาน QC/RD + เขียนได้ไหม |
 | GET | `/qcrd/menu-source-schema` | ตาราง/คอลัมน์ที่จับคู่ได้ของ Aoringo · HumlaiPOS · NaraiPos |
 | GET | `/qcrd/menu-source?src=aoringo&q=…` | ทะเบียนเมนูของฐานนั้น (ดู `docs/qcrd-menu-source.md`) |
+| GET | `/humlai/ping` | ฐาน HumLaiPOS ต่อได้ไหม · สาขาที่ผูกกับ `hr_branch` แล้ว · ผูกเมนูไปกี่ตัว |
+| GET | `/humlai/cpaidbetweendate?start=…&end=…` `/humlai/ctranbetweendate?…` | บิล/รายการของสาขาที่ใช้ HumLaiPOS (เช่น UHC) หน้าตาเดียวกับ Cpaid/Ctrans (ดู `docs/humlai-sales.md`) |
+| GET | `/humlai/menu-map` | เมนู HumLai + ผูกกับเมนูเดิมตัวไหนอยู่ |
 | GET | `/qcrd/item-source-schema` | ต้นทางวัตถุดิบ (สูตรเมนู · แพลนสั่งของ · ปิดรอบ) เหลือให้เพิ่มกี่ตัว |
 | GET | `/qcrd/item-source?src=bom&q=…` | วัตถุดิบที่มีในข้อมูลจริงแต่ยังไม่มีในทะเบียน (ดู `docs/qcrd-item-source.md`) |
 | GET | `/sheets/plan` | แพลนสั่งของทุกสาขา (dbo.stock_plan) |
