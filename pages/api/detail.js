@@ -6,6 +6,7 @@
 export const config = { maxDuration: 60 };
 
 import { explainHostError, explainUpstreamError } from '../../lib/directRoute';
+import { fetchHumlai, mergeHumlai } from '../../lib/humlaiMerge';
 
 const STORE_API_BASE = process.env.STORE_API_BASE || 'https://api.khanoykorshabu.com';
 
@@ -18,6 +19,8 @@ export default async function handler(req, res) {
   try {
     let url = `${STORE_API_BASE}/ctranbetweendate?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
     if (outlet) url += `&outlet=${encodeURIComponent(outlet)}`;
+    // รายการขายของสาขาที่ใช้ HumLaiPOS (เช่น UHC) — ยิงคู่ขนาน ล้มเองได้โดยไม่ลากยอดหลักไปด้วย
+    const humlai = fetchHumlai(STORE_API_BASE, 'ctran', { start, end, outlet });
     const upstream = await fetch(url, {
       cache: 'no-store',
       signal: AbortSignal.timeout(55000),
@@ -26,7 +29,7 @@ export default async function handler(req, res) {
     // host-server ส่งสาเหตุจริงมาใน body — ต้องอ่านมาบอกต่อ ไม่งั้นหน้าเว็บเห็นแค่เลขสถานะ
     if (!upstream.ok) throw await explainUpstreamError(upstream, { base: STORE_API_BASE });
     const data = await upstream.json();
-    return res.status(200).json(data);
+    return res.status(200).json(mergeHumlai(data, await humlai));
   } catch (err) {
     // แปล error ให้บอกได้ว่าต้องไปดูตรงไหนต่อ — ของเดิมคืนข้อความดิบอย่าง
     // "The operation was aborted due to timeout" ซึ่งอ่านแล้วเดาไม่ถูกว่าใครไม่ตอบ

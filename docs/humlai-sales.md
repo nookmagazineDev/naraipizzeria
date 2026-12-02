@@ -10,6 +10,23 @@ host-server อ่านฐานนั้นแบบอ่านอย่า�
 | `host-server/humlai-db.js` | ต่อฐาน + เส้น `/humlai/*` |
 | `docs/schema-humlai-menu-map.sql` | ตารางจับคู่เมนู + ผูกอัตโนมัติตัวที่ชื่อตรงกัน |
 
+## แดชบอร์ด
+
+`/api/sales` และ `/api/detail` ยิง `/humlai/*` คู่ขนานกับ NaraiPos แล้วต่อแถวท้ายกัน (`lib/humlaiMerge.js`)
+ทุกหน้าที่ใช้สองเส้นนี้จึงเห็นยอด UHC เป็นอีกสาขาหนึ่ง (outlet 601) และกรองตามสาขาได้ตามปกติ
+
+* ดึง HumLai ไม่ได้ (host-server รุ่นเก่า · ฐานล่ม · เกิน 20 วิ) → ยอด NaraiPos ยังขึ้นครบ
+  เหตุผลอยู่ในช่อง `humlai` ของคำตอบ เช่น `{"ok":false,"error":"host-server ยังไม่มีเส้น /humlai …"}`
+* ปิดการรวมได้ด้วย env `HUMLAI_SALES=0` ของ NaraiOfficeWeb
+* เส้นที่ยิง host ตรงรายสาขา (`usage-bom`, `scrap-report`, `usagebytable`, `prep-waste-report`, `ai-chat`)
+  ยังไม่รวม UHC
+
+## ขึ้นใช้งานจริง
+
+หลัง merge รันที่เครื่องออฟฟิศตามลำดับ (คลิกขวา → Run as administrator):
+1. `update-api.bat` — host-server ได้เส้น `/humlai/*`
+2. `update-office.bat` — หน้าเว็บเริ่มรวมยอด UHC
+
 ## ตั้งค่าครั้งแรก (รันด้วย sa ที่เครื่องออฟฟิศ)
 
 1. ลงทะเบียนสาขา — `outlet_id` 601 · `pos_db_key = 'humlai:UHC'` · `opened_at = 2026-12-01`
