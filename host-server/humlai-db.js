@@ -1,0 +1,106 @@
+// ════════════════════════════════════════════════════════════
+//  ยอดขายสาขาที่ใช้ HumLaiPOS (ข้าวมันไก่หำไหล เช่น UHC) — ฐาน HumLaiPOS บน SQL Server เครื่องเดียวกัน
+//
+//  ส่งข้อมูลหน้าตาเดียวกับ /cpaidbetweendate และ /ctranbetweendate ของ NaraiPos
+//  (outletID = hr_branch.outlet_id ของสาขานั้น) แดชบอร์ดจึงรวมยอดและแยกสาขาได้ตามปกติ
+//  ตรรกะทั้งหมดอยู่ที่ lib/humlaiSql.mjs · นิยามยอดขาย/การผูกเมนู ดู docs/humlai-sales.md
+//
+//  endpoint (อ่านอย่างเดียว ไม่ต้องมีกุญแจ — ไม่เขียนอะไรลงฐานเลย)
+//    GET /humlai/ping                                      ต่อได้ไหม · สาขาที่ผูกแล้ว · มีตารางจับคู่เมนูหรือยัง
+//    GET /humlai/cpaidbetweendate?start=…&end=…[&outlet=]  บิล (แบบ Cpaid)
+//    GET /humlai/ctranbetweendate?start=…&end=…[&outlet=]  รายการในบิล (แบบ Ctrans)
+//    GET /humlai/menu-map                                  เมนู HumLai + ผูกกับเมนูเดิมตัวไหนอยู่
+//
+//  ตั้งค่าเชื่อมต่อ (ไม่ตั้ง = ใช้ค่าเดียวกับ QC/RD แต่เปลี่ยนฐานเป็น HumLaiPOS):
+//    HUMLAI_DB_SERVER · HUMLAI_DB_NAME (ค่าเริ่มต้น HumLaiPOS) · HUMLAI_DB_USER/PASSWORD
+//    HUMLAI_VAT_RATE (ค่าเริ่มต้น 7 — ราคาขายรวม VAT แล้ว)
+//  login ต้องอ่านได้ทั้ง HumLaiPOS และ InventoryNarai (hr_branch, humlai_menu_map, qcrd_menu)
+// ════════════════════════════════════════════════════════════
+const sql = require('mssql');
+
+const RAW_SERVER = process.env.HUMLAI_DB_SERVER || process.env.QCRD_DB_SERVER ||
+  process.env.DB_SERVER || 'localhost\\SQLEXPRESS';
+const [hHost, hInstance] = RAW_SERVER.split('\\');
+const humlaiConfig = {
+  server: hHost,
+  database: process.env.HUMLAI_DB_NAME || 'HumLaiPOS',
+  user: process.env.HUMLAI_DB_USER || process.env.QCRD_DB_USER || process.env.DB_USER || 'SA',
+  password: process.env.HUMLAI_DB_PASSWORD || process.env.QCRD_DB_PASSWORD || process.env.DB_PASSWORD || '',
+  requestTimeout: 30000,
+  options: {
+    encrypt: false,
+    trustServerCertificate: true,
+    enableArithAbort: true,
+    useUTC: true,
+    ...(hInstance ? { instanceName: hInstance } : {}),
+  },
+  pool: { max: 4, min: 0, idleTimeoutMillis: 30000 },
+};
+if (!hInstance) humlaiConfig.port = Number(process.env.HUMLAI_DB_PORT || process.env.QCRD_DB_PORT || process.env.DB_PORT) || 1433;
+
+// ต่อแบบ lazy — ฐาน HumLaiPOS ล่มหรือไม่มีสิทธิ์ ก็ไม่กระทบ endpoint อื่นของ host-server
+let poolPromise = null;
+function getPool() {
+  if (!poolPromise) {
+    poolPromise = new sql.ConnectionPool(humlaiConfig).connect()
+      .then(pool => { console.log(`✅ ต่อ HumLaiPOS DB สำเร็จ (${RAW_SERVER}/${humlaiConfig.database})`); return pool; })
+      .catch(err => {
+        poolPromise = null;
+        console.error('❌ ต่อ HumLaiPOS DB ไม่ได้:', err.message);
+        throw new Error(`ต่อฐานข้อมูล HumLaiPOS (${RAW_SERVER}/${humlaiConfig.database}) ไม่ได้: ${err.message}`);
+      });
+  }
+  return poolPromise;
+}
+
+async function q(text, params = {}) {
+  const req = (await getPool()).request();
+  for (const [k, v] of Object.entries(params)) req.input(k, v === undefined ? null : v);
+  const r = await req.query(text);
+  return r.recordset || [];
+}
+
+let corePromise = null;
+function getCore() {
+  if (!corePromise) {
+    corePromise = import('../lib/humlaiSql.mjs')
+      .then(m => m.createHumlai({ q }))
+      .catch(err => { corePromise = null; throw err; });
+  }
+  return corePromise;
+}
+
+const str = v => (v === null || v === undefined ? '' : String(v).trim());
+
+function mountHumlai(app) {
+  const range = req => ({ start: str(req.query.start), end: str(req.query.end), outlet: str(req.query.outlet) });
+
+  // สองเส้นยอดขายตอบ { data: [...] } / { error } แบบเดียวกับ /cpaidbetweendate ของ NaraiPos
+  const sendPos = (res, promise, label) =>
+    promise
+      .then(data => res.json({ data }))
+      .catch(err => {
+        console.error(`humlai ${label} error:`, err.message);
+        res.status(/start และ end/.test(err.message) ? 400 : 500).json({ error: err.message });
+      });
+
+  const send = (res, promise, label) =>
+    promise
+      .then(data => res.json({ status: 'success', data }))
+      .catch(err => {
+        console.error(`humlai ${label} error:`, err.message);
+        res.status(500).json({ status: 'error', message: err.message });
+      });
+
+  app.get('/humlai/ping', (req, res) => send(res, getCore().then(c => c.ping()), 'ping'));
+
+  app.get('/humlai/cpaidbetweendate', (req, res) =>
+    sendPos(res, getCore().then(c => c.readBills(range(req))), 'cpaid'));
+
+  app.get('/humlai/ctranbetweendate', (req, res) =>
+    sendPos(res, getCore().then(c => c.readItems(range(req))), 'ctran'));
+
+  app.get('/humlai/menu-map', (req, res) => send(res, getCore().then(c => c.readMenuMap()), 'menu-map'));
+}
+
+module.exports = { mountHumlai };
