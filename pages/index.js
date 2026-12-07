@@ -809,6 +809,9 @@ export default function App() {
   const [salesAllRaw, setSalesAllRaw] = useState([]);
   const [detailRaw, setDetailRaw] = useState([]);        // กรองแล้ว (ใช้คำนวณ)
   const [detailAllRaw, setDetailAllRaw] = useState([]);  // ครบทุกแถว (ใช้แสดงหน้ารายละเอียด)
+  // บันทึกการเตรียม/ทิ้งจากหลังบ้าน HumLai (ไม่ใช่บิล) — ต่อท้ายเฉพาะหน้ารายละเอียดรายการ ไม่ปนยอดขาย/ต้นทุนหน้าอื่น
+  const [humlaiLogRaw, setHumlaiLogRaw] = useState([]);
+  const [humlaiLogNote, setHumlaiLogNote] = useState('');
   const [costMap, setCostMap] = useState({});
   const [menuGroupMap, setMenuGroupMap] = useState({});  // itemCode -> ชื่อหมวดหมู่เมนู
   const [loading, setLoading] = useState(false);
@@ -985,6 +988,13 @@ export default function App() {
 
       // ออเดอร์เพิ่มเติมจาก Google Sheet (โต๊ะ 800) — แยกสาขาตามคอลัมน์ L แล้ว
       // ดึงทุกครั้ง (คำขอเดียว) แล้วค่อยกรองตามสาขาที่เลือกด้านล่าง เพื่อรองรับสาขาใหม่อัตโนมัติ
+      // บันทึกการเตรียม/ทิ้งของสาขา HumLai — คำขอเดียวทั้งช่วง (ข้อมูลน้อย) · ดึงไม่ได้ไม่กระทบยอดขาย
+      setHumlaiLogRaw([]);
+      setHumlaiLogNote('');
+      const prepWastePromise = fetch(`/api/humlai-prep-waste?start=${startDate}&end=${endDate}${outletParam}`)
+        .then(r => (r.ok ? r.json() : { data: [], humlai: { ok: false, error: `HTTP ${r.status}` } }))
+        .catch(e => ({ data: [], humlai: { ok: false, error: String(e?.message || e) } }));
+
       const extraPromise = fetch(`/api/extra-orders`)
         .then(r => r.ok ? r.json() : { sales: [], details: [] })
         .catch(() => ({ sales: [], details: [] }));
@@ -1100,6 +1110,9 @@ export default function App() {
       setSalesAllRaw(allSales);
       setDetailRaw(cleanDetails);
       setDetailAllRaw(allDetails);
+      const prepWaste = await prepWastePromise;
+      setHumlaiLogRaw((Array.isArray(prepWaste.data) ? prepWaste.data : []).filter(keepOutlet));
+      setHumlaiLogNote(prepWaste.humlai && !prepWaste.humlai.ok && !prepWaste.humlai.skipped ? (prepWaste.humlai.error || 'ดึงไม่ได้') : '');
       setExcludedRaw(excludedDetails);
       setCostMap(costJson);
       setMenuGroupMap(await menuGroupPromise);
@@ -1272,8 +1285,10 @@ export default function App() {
     detailAllRaw.forEach(r => {
       if (r.prtOrdTime && String(r.chkCheckID ?? '').trim() && !billTime[billKey(r)]) billTime[billKey(r)] = r.prtOrdTime;
     });
-    return detailAllRaw.map(r => {
-      const unitCost = costMap[r.itemCode] ?? 0;
+    return detailAllRaw.concat(humlaiLogRaw).map(r => {
+      // บันทึกทิ้งของ HumLai มีมูลค่าที่คิดไว้ตอนบันทึก (logValue) → ใช้เป็นต้นทุนรวมตรง ๆ
+      const logQty = parseFloat(r.quantity) || 0;
+      const unitCost = r.logValue != null && logQty ? r.logValue / logQty : (costMap[r.itemCode] ?? 0);
       const prtOrdTime = r.prtOrdTime
         || (String(r.chkCheckID ?? '').trim() && billTime[billKey(r)])
         || r.postTime || r.startTime || '';
@@ -1281,7 +1296,7 @@ export default function App() {
       return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode),
         _kindKey: kind, _kind: DETAIL_KIND_LABEL[kind] };
     });
-  }, [detailAllRaw, costMap, menuGroupMap]);
+  }, [detailAllRaw, humlaiLogRaw, costMap, menuGroupMap]);
 
   // แถวตามตัวกรองทั้งหมด + ช่วงเวลา (ยังไม่แยกประเภท) — ใช้ทั้งการ์ดสรุปและตาราง
   const detailScoped = useMemo(() => {
@@ -3755,10 +3770,10 @@ export default function App() {
                         {[
                           { k: 'sale', icon: '🛒', label: 'ขาย', note: 'ทุกโต๊ะ ยกเว้นเตรียม/ทิ้ง', bar: 'border-t-amber-600', big: 'text-amber-700',
                             value: detailKindSummary.sale.gross, rowLabel: 'ต้นทุนรวม', rowVal: fmtMoney(detailKindSummary.sale.cost) },
-                          { k: 'prep', icon: '🔪', label: 'เตรียม', note: 'โต๊ะ 500 · HumLai: โต๊ะ "เตรียม"', bar: 'border-t-emerald-600', big: 'text-emerald-700',
+                          { k: 'prep', icon: '🔪', label: 'เตรียม', note: 'โต๊ะ 500 · HumLai: บันทึกการเตรียม', bar: 'border-t-emerald-600', big: 'text-emerald-700',
                             value: detailKindSummary.prep.cost, rowLabel: 'ต้นทุน ต่อยอดขาย',
                             rowVal: detailKindSummary.sale.gross > 0 ? `${((detailKindSummary.prep.cost / detailKindSummary.sale.gross) * 100).toFixed(1)}%` : '–' },
-                          { k: 'waste', icon: '🗑️', label: 'ทิ้ง', note: 'โต๊ะ 600 · HumLai: โต๊ะ "ทิ้ง"', bar: 'border-t-red-600', big: 'text-red-700',
+                          { k: 'waste', icon: '🗑️', label: 'ทิ้ง', note: 'โต๊ะ 600 · HumLai: บันทึกการทิ้ง', bar: 'border-t-red-600', big: 'text-red-700',
                             value: detailKindSummary.waste.cost, rowLabel: 'ทิ้ง ต่อ เตรียม (ต้นทุน)',
                             rowVal: detailKindSummary.prep.cost > 0 ? `${((detailKindSummary.waste.cost / detailKindSummary.prep.cost) * 100).toFixed(1)}%` : '–' },
                         ].map(t => (
@@ -3812,8 +3827,13 @@ export default function App() {
                         </div>
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        ช่วงเวลาดูจากเวลาสั่งของแต่ละรายการ ทุกวันในช่วงวันที่ที่เลือก · ข้ามเที่ยงคืนได้ เช่น 22:00 ถึง 02:00 · การ์ดสรุปไม่นับรายการที่ยกเลิก
+                        ช่วงเวลาดูจากเวลาสั่งของแต่ละรายการ (บันทึกหลังบ้าน = เวลาที่บันทึก) ทุกวันในช่วงวันที่ที่เลือก · ข้ามเที่ยงคืนได้ เช่น 22:00 ถึง 02:00 · การ์ดสรุปไม่นับรายการที่ยกเลิก
                       </div>
+                      {humlaiLogNote && (
+                        <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-1.5">
+                          ⚠️ ดึงบันทึกการเตรียม/ทิ้งของสาขา HumLai ไม่ได้ ({humlaiLogNote}) — ตารางยังแสดงยอดขายตามปกติ
+                        </div>
+                      )}
                     </div>
                     <div className="overflow-auto max-h-[70vh] min-h-[480px] w-full">
                       <table className="lock-table w-full text-left text-xs border-collapse">
@@ -3870,13 +3890,14 @@ export default function App() {
                               return (
                                 <tr key={i} className={`hover:bg-slate-50/50 transition-colors ${isVoided ? 'row-void bg-rose-50/20' : row._kindKey === 'prep' ? 'bg-emerald-50/60' : row._kindKey === 'waste' ? 'bg-red-50/60' : isExcluded ? 'bg-amber-50/40' : ''}`}>
                                   <td className="px-4 py-2.5 whitespace-nowrap">{row.prtOrdTime ? row.prtOrdTime.slice(0, 10) : '-'}</td>
-                                  <td className="px-4 py-2.5 whitespace-nowrap font-mono">{row.chkCheckID}</td>
+                                  <td className="px-4 py-2.5 whitespace-nowrap font-mono">{row.chkCheckID || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-mono text-center text-slate-500">{row.outletID ?? '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-semibold">{outletName(row.outletID)}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-mono text-slate-500">{row.itemCode || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-semibold text-slate-800">
                                     {row.nameThai || '-'}
                                     {isExcluded && <span className="ml-2 text-[9px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">ไม่นับ</span>}
+                                    {row.kitchenLog && <span className="ml-2 text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded" title={row.logNote || undefined}>บันทึกหลังบ้าน</span>}
                                   </td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
                                     <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${row._kindKey === 'prep' ? 'bg-emerald-100 text-emerald-800' : row._kindKey === 'waste' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>{row._kind}</span>

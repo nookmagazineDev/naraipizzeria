@@ -10,6 +10,7 @@
 //    GET /humlai/cpaidbetweendate?start=…&end=…[&outlet=]  บิล (แบบ Cpaid)
 //    GET /humlai/ctranbetweendate?start=…&end=…[&outlet=]  รายการในบิล (แบบ Ctrans)
 //    GET /humlai/menu-map                                  เมนู HumLai + ผูกกับเมนูเดิมตัวไหนอยู่
+//    GET /humlai/prepwastebetweendate?start=…&end=…[&outlet=]  บันทึกการเตรียม/การทิ้งจากหลังบ้าน (แบบ Ctrans)
 //
 //  ตั้งค่าเชื่อมต่อ (ไม่ตั้ง = ใช้ค่าเดียวกับ QC/RD แต่เปลี่ยนฐานเป็น HumLaiPOS):
 //    HUMLAI_DB_SERVER · HUMLAI_DB_NAME (ค่าเริ่มต้น HumLaiPOS) · HUMLAI_DB_USER/PASSWORD
@@ -99,6 +100,10 @@ function mountHumlai(app) {
 
   app.get('/humlai/ctranbetweendate', (req, res) =>
     sendPos(res, getCore().then(c => c.readItems(range(req))), 'ctran'));
+
+  // บันทึกการเตรียม/การทิ้งจากหลังบ้าน HumLai (ไม่ใช่บิล) — หน้า ACC › รายละเอียดรายการ ต่อท้ายตาราง
+  app.get('/humlai/prepwastebetweendate', (req, res) =>
+    sendPos(res, getCore().then(c => c.readPrepWaste(range(req))), 'prepwaste'));
 
   app.get('/humlai/menu-map', (req, res) => send(res, getCore().then(c => c.readMenuMap()), 'menu-map'));
 }
