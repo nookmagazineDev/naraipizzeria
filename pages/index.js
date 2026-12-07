@@ -77,7 +77,8 @@ import { MENU_GROUPS, MENU_LABELS, ROLE_ADMIN, firstAllowedMenu, hasPerm } from 
 import { FALLBACK_BRANCHES } from '../lib/branches';
 import { isIncludedBranch } from '../lib/excludedBranches';
 // กติกาตัดบิลชุดเดียวกับยอดขายในหน้ารายละเอียดค่าแรง (ดูสแกนหน้า) — แก้ที่ lib/salesRules.js ที่เดียว
-import { EXCLUDE_TABLES, lumpSumBillChecker, applyVoucher1 } from '../lib/salesRules';
+import { EXCLUDE_TABLES, EXCLUDE_TABLE_NAME, lumpSumBillChecker, applyVoucher1 } from '../lib/salesRules';
+import { detailKind, DETAIL_KIND_LABEL, hhmmOf, inTimeRange } from '../lib/prepWasteReport';
 import {
   OPEN_DATE_BUFFER_DAYS, addDaysStr, dateFromRow, fetchChunkJson, getChunks, normalizeArray,
 } from '../lib/salesFetch';
@@ -275,7 +276,7 @@ function billPaymentBreakdown(r) {
 }
 
 function isExcludedTable(tid) {
-  return EXCLUDE_TABLES.indexOf(parseInt(tid)) >= 0;
+  return EXCLUDE_TABLES.indexOf(parseInt(tid)) >= 0 || EXCLUDE_TABLE_NAME.test(String(tid ?? ''));
 }
 function isExcludedItem(code) {
   const ic = parseInt(code);
@@ -590,6 +591,8 @@ const DETAIL_COLUMNS = [
   { key: 'outletID', label: 'สาขา', type: 'outlet' },
   { key: 'itemCode', label: 'รหัสสินค้า', type: 'text' },
   { key: 'nameThai', label: 'ชื่อรายการ', type: 'text' },
+  // ขาย / เตรียม / ทิ้ง — NaraiPos ดูเลขโต๊ะ 500/600 · HumLaiPOS ดูชื่อโต๊ะ "เตรียม"/"ทิ้ง" (lib/prepWasteReport.js)
+  { key: '_kind', label: 'ประเภท', type: 'text' },
   { key: 'menuGroup', label: 'หมวดหมู่', type: 'text' },
   { key: 'quantity', label: 'จำนวน', type: 'num' },
   { key: 'unitPrice', label: 'ราคา/หน่วย', type: 'money' },
@@ -827,6 +830,10 @@ export default function App() {
   const [detailSort, setDetailSort] = useState({ col: null, asc: true });
   const [detailPage, setDetailPage] = useState(1);
   const [detailColF, setDetailColF] = useState({});
+  // หน้ารายละเอียดรายการ: ดูเฉพาะ ขาย/เตรียม/ทิ้ง + ช่วงเวลาของวัน (เช่น 11:00–14:00 · ข้ามเที่ยงคืนได้)
+  const [detailKindSel, setDetailKindSel] = useState('all');
+  const [detailTimeFrom, setDetailTimeFrom] = useState('');
+  const [detailTimeTo, setDetailTimeTo] = useState('');
 
   // Tab 4 - Daily Sales filter & states
   const [dailySearch, setDailySearch] = useState('');
@@ -1270,14 +1277,38 @@ export default function App() {
       const prtOrdTime = r.prtOrdTime
         || (String(r.chkCheckID ?? '').trim() && billTime[billKey(r)])
         || r.postTime || r.startTime || '';
-      return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode) };
+      const kind = detailKind(r);
+      return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode),
+        _kindKey: kind, _kind: DETAIL_KIND_LABEL[kind] };
     });
   }, [detailAllRaw, costMap, menuGroupMap]);
 
-  const filteredDetails = useMemo(() => {
+  // แถวตามตัวกรองทั้งหมด + ช่วงเวลา (ยังไม่แยกประเภท) — ใช้ทั้งการ์ดสรุปและตาราง
+  const detailScoped = useMemo(() => {
     const d = applyFilters(detailsWithCost, DETAIL_COLUMNS, detailSearch, detailColF, selectedOutlet);
+    return detailTimeFrom || detailTimeTo ? d.filter(r => inTimeRange(hhmmOf(r.prtOrdTime), detailTimeFrom, detailTimeTo)) : d;
+  }, [detailsWithCost, detailSearch, detailColF, selectedOutlet, detailTimeFrom, detailTimeTo]);
+
+  // การ์ดสรุป ขาย/เตรียม/ทิ้ง — ไม่นับรายการที่ยกเลิก (void)
+  const detailKindSummary = useMemo(() => {
+    const out = {};
+    ['sale', 'prep', 'waste'].forEach(k => { out[k] = { rows: 0, lines: 0, qty: 0, gross: 0, cost: 0 }; });
+    detailScoped.forEach(r => {
+      const o = out[r._kindKey] || out.sale;
+      o.rows += 1;
+      if (r.void) return;
+      o.lines += 1;
+      o.qty += parseFloat(r.quantity) || 0;
+      o.gross += parseFloat(r.grossPrice) || 0;
+      o.cost += r.lineCost || 0;
+    });
+    return out;
+  }, [detailScoped]);
+
+  const filteredDetails = useMemo(() => {
+    const d = detailKindSel === 'all' ? detailScoped : detailScoped.filter(r => r._kindKey === detailKindSel);
     return sortArray(d, detailSort.col, detailSort.asc);
-  }, [detailsWithCost, detailSearch, detailColF, selectedOutlet, detailSort]);
+  }, [detailScoped, detailKindSel, detailSort]);
 
   const dailyCostSplitMap = useMemo(() => {
     const map = {};
@@ -3692,7 +3723,9 @@ export default function App() {
                   <div>
                     <h3 className="text-sm font-bold text-slate-800">ตารางรายละเอียดสินค้า</h3>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      {loaded ? `พบบันทึกสินค้าขาย ${filteredDetails.length.toLocaleString('th-TH')} รายการ` : 'รอผลลัพธ์การโหลดข้อมูล'}
+                      {loaded
+                        ? `พบบันทึกสินค้า ${filteredDetails.length.toLocaleString('th-TH')} รายการ · ขาย ${detailKindSummary.sale.rows.toLocaleString('th-TH')} · เตรียม ${detailKindSummary.prep.rows.toLocaleString('th-TH')} · ทิ้ง ${detailKindSummary.waste.rows.toLocaleString('th-TH')}`
+                        : 'รอผลลัพธ์การโหลดข้อมูล'}
                     </p>
                   </div>
                   {loaded && (
@@ -3716,6 +3749,72 @@ export default function App() {
                   </div>
                 ) : (
                   <>
+                    {/* สรุป ขาย / เตรียม / ทิ้ง + ตัวกรองประเภทและช่วงเวลา */}
+                    <div className="px-6 pt-4 pb-3 border-b border-slate-100 space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        {[
+                          { k: 'sale', icon: '🛒', label: 'ขาย', note: 'ทุกโต๊ะ ยกเว้นเตรียม/ทิ้ง', bar: 'border-t-amber-600', big: 'text-amber-700',
+                            value: detailKindSummary.sale.gross, rowLabel: 'ต้นทุนรวม', rowVal: fmtMoney(detailKindSummary.sale.cost) },
+                          { k: 'prep', icon: '🔪', label: 'เตรียม', note: 'โต๊ะ 500 · HumLai: โต๊ะ "เตรียม"', bar: 'border-t-emerald-600', big: 'text-emerald-700',
+                            value: detailKindSummary.prep.cost, rowLabel: 'ต้นทุน ต่อยอดขาย',
+                            rowVal: detailKindSummary.sale.gross > 0 ? `${((detailKindSummary.prep.cost / detailKindSummary.sale.gross) * 100).toFixed(1)}%` : '–' },
+                          { k: 'waste', icon: '🗑️', label: 'ทิ้ง', note: 'โต๊ะ 600 · HumLai: โต๊ะ "ทิ้ง"', bar: 'border-t-red-600', big: 'text-red-700',
+                            value: detailKindSummary.waste.cost, rowLabel: 'ทิ้ง ต่อ เตรียม (ต้นทุน)',
+                            rowVal: detailKindSummary.prep.cost > 0 ? `${((detailKindSummary.waste.cost / detailKindSummary.prep.cost) * 100).toFixed(1)}%` : '–' },
+                        ].map(t => (
+                          <div key={t.k} className={`border border-slate-200 border-t-4 ${t.bar} rounded-xl px-4 py-3`}>
+                            <div className="flex items-center justify-between">
+                              <span className="text-sm font-bold text-slate-800">{t.icon} {t.label}</span>
+                              <span className="text-[11px] font-semibold text-slate-500">{t.note}</span>
+                            </div>
+                            <div className={`mt-1 text-xl font-bold font-mono ${t.big}`}>{fmtMoney(t.value)}</div>
+                            <div className="flex justify-between text-xs text-slate-500 mt-1">
+                              <span>บรรทัด / จำนวน</span>
+                              <b className="font-mono text-slate-700">{detailKindSummary[t.k].lines.toLocaleString('th-TH')} / {fmtNum(detailKindSummary[t.k].qty)}</b>
+                            </div>
+                            <div className="flex justify-between text-xs text-slate-500">
+                              <span>{t.rowLabel}</span>
+                              <b className="font-mono text-slate-700">{t.rowVal}</b>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[
+                          { k: 'all', label: 'ทั้งหมด', n: detailScoped.length },
+                          { k: 'sale', label: '🛒 ขาย', n: detailKindSummary.sale.rows },
+                          { k: 'prep', label: '🔪 เตรียม', n: detailKindSummary.prep.rows },
+                          { k: 'waste', label: '🗑️ ทิ้ง', n: detailKindSummary.waste.rows },
+                        ].map(b => (
+                          <button
+                            key={b.k}
+                            type="button"
+                            data-testid={`detail-kind-${b.k}`}
+                            onClick={() => { setDetailKindSel(b.k); setDetailPage(1); }}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${detailKindSel === b.k ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                          >
+                            {b.label} <span className="opacity-60 ml-0.5">{b.n.toLocaleString('th-TH')}</span>
+                          </button>
+                        ))}
+                        <div className="flex items-center gap-1.5 ml-auto text-xs text-slate-600">
+                          <span className="font-semibold">ช่วงเวลา</span>
+                          <input type="time" data-testid="detail-time-from" value={detailTimeFrom}
+                            onChange={e => { setDetailTimeFrom(e.target.value); setDetailPage(1); }}
+                            className="border border-slate-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                          <span>ถึง</span>
+                          <input type="time" data-testid="detail-time-to" value={detailTimeTo}
+                            onChange={e => { setDetailTimeTo(e.target.value); setDetailPage(1); }}
+                            className="border border-slate-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                          {(detailTimeFrom || detailTimeTo) && (
+                            <button type="button" onClick={() => { setDetailTimeFrom(''); setDetailTimeTo(''); setDetailPage(1); }}
+                              className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-500">ล้าง</button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        ช่วงเวลาดูจากเวลาสั่งของแต่ละรายการ ทุกวันในช่วงวันที่ที่เลือก · ข้ามเที่ยงคืนได้ เช่น 22:00 ถึง 02:00 · การ์ดสรุปไม่นับรายการที่ยกเลิก
+                      </div>
+                    </div>
                     <div className="overflow-auto max-h-[70vh] min-h-[480px] w-full">
                       <table className="lock-table w-full text-left text-xs border-collapse">
                         <thead>
@@ -3769,7 +3868,7 @@ export default function App() {
                               const isVoided = row.void;
                               const isExcluded = isExcludedTable(row.tableID ?? row.TableID) || isExcludedItem(row.itemCode);
                               return (
-                                <tr key={i} className={`hover:bg-slate-50/50 transition-colors ${isVoided ? 'row-void bg-rose-50/20' : isExcluded ? 'bg-amber-50/40' : ''}`}>
+                                <tr key={i} className={`hover:bg-slate-50/50 transition-colors ${isVoided ? 'row-void bg-rose-50/20' : row._kindKey === 'prep' ? 'bg-emerald-50/60' : row._kindKey === 'waste' ? 'bg-red-50/60' : isExcluded ? 'bg-amber-50/40' : ''}`}>
                                   <td className="px-4 py-2.5 whitespace-nowrap">{row.prtOrdTime ? row.prtOrdTime.slice(0, 10) : '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-mono">{row.chkCheckID}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-mono text-center text-slate-500">{row.outletID ?? '-'}</td>
@@ -3778,6 +3877,9 @@ export default function App() {
                                   <td className="px-4 py-2.5 whitespace-nowrap font-semibold text-slate-800">
                                     {row.nameThai || '-'}
                                     {isExcluded && <span className="ml-2 text-[9px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">ไม่นับ</span>}
+                                  </td>
+                                  <td className="px-4 py-2.5 whitespace-nowrap">
+                                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${row._kindKey === 'prep' ? 'bg-emerald-100 text-emerald-800' : row._kindKey === 'waste' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>{row._kind}</span>
                                   </td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
                                     {row.menuGroup
@@ -3815,7 +3917,7 @@ export default function App() {
                         <tfoot>
                           <tr className="bg-amber-50/50 border-t-2 border-amber-500 font-bold text-slate-800">
                             <td className="px-4 py-3">ยอดรวมทั้งหมด</td>
-                            <td colSpan={4} />
+                            <td colSpan={7} />
                             <td className="px-4 py-3 text-right font-mono">
                               {fmtNum(filteredDetails.reduce((s, r) => s + (parseFloat(r.quantity) || 0), 0))}
                             </td>
