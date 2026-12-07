@@ -591,8 +591,6 @@ const DETAIL_COLUMNS = [
   { key: 'outletID', label: 'สาขา', type: 'outlet' },
   { key: 'itemCode', label: 'รหัสสินค้า', type: 'text' },
   { key: 'nameThai', label: 'ชื่อรายการ', type: 'text' },
-  // ขาย / เตรียม / ทิ้ง — NaraiPos ดูเลขโต๊ะ 500/600 · HumLaiPOS ดูชื่อโต๊ะ "เตรียม"/"ทิ้ง" (lib/prepWasteReport.js)
-  { key: '_kind', label: 'ประเภท', type: 'text' },
   { key: 'menuGroup', label: 'หมวดหมู่', type: 'text' },
   { key: 'quantity', label: 'จำนวน', type: 'num' },
   { key: 'unitPrice', label: 'ราคา/หน่วย', type: 'money' },
@@ -3900,9 +3898,6 @@ export default function App() {
                                     {row.kitchenLog && <span className="ml-2 text-[9px] font-bold text-sky-700 bg-sky-100 px-1.5 py-0.5 rounded" title={row.logNote || undefined}>บันทึกหลังบ้าน</span>}
                                   </td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
-                                    <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-bold ${row._kindKey === 'prep' ? 'bg-emerald-100 text-emerald-800' : row._kindKey === 'waste' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'}`}>{row._kind}</span>
-                                  </td>
-                                  <td className="px-4 py-2.5 whitespace-nowrap">
                                     {row.menuGroup
                                       ? <span className="inline-block px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full text-[11px] font-medium">{row.menuGroup}</span>
                                       : <span className="text-slate-300">-</span>}
@@ -3913,7 +3908,7 @@ export default function App() {
                                   <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono text-rose-500">{fmtMoney(row.unitCost)}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono text-rose-600 font-bold">{fmtMoney(row.lineCost)}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap text-right font-mono text-slate-400">{fmtMoney(row.tax)}</td>
-                                  <td className="px-4 py-2.5 whitespace-nowrap text-center font-mono">{row.tableID || '-'}</td>
+                                  <td className={`px-4 py-2.5 whitespace-nowrap text-center font-mono ${row._kindKey === 'prep' ? 'text-emerald-700 font-bold' : row._kindKey === 'waste' ? 'text-red-700 font-bold' : ''}`}>{row.tableID || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap text-slate-400">{row.prtOrdTime || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
                                     {isVoided ? (
@@ -3938,7 +3933,7 @@ export default function App() {
                         <tfoot>
                           <tr className="bg-amber-50/50 border-t-2 border-amber-500 font-bold text-slate-800">
                             <td className="px-4 py-3">ยอดรวมทั้งหมด</td>
-                            <td colSpan={7} />
+                            <td colSpan={6} />
                             <td className="px-4 py-3 text-right font-mono">
                               {fmtNum(filteredDetails.reduce((s, r) => s + (parseFloat(r.quantity) || 0), 0))}
                             </td>
