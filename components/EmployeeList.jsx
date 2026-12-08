@@ -7,7 +7,7 @@ import { parseEmployeeWorkbook } from '../lib/employeeSheetImport';
 import { exportReportExcel } from '../lib/kitchenExport';
 import hotToast from 'react-hot-toast';
 import { NatBadge, DocStatusBadge, DocAlertPanel, EmployeeDocModal } from './EmployeeDocs';
-import { docIssues, isForeign, parseForeignSheet } from '../lib/employeeDocs';
+import { docIssues, docLevel, isForeign, parseForeignSheet } from '../lib/employeeDocs';
 
 /** เรียก /api/employee-docs — โยน Error พร้อมข้อความจริง (และคำแนะนำ) เมื่อฝั่งเซิร์ฟเวอร์ตอบว่าทำไม่ได้ */
 async function docsApi(body) {
@@ -850,30 +850,42 @@ export default function EmployeeList() {
             { label: 'ลำดับ', wch: 7 },
             { label: 'รหัส HR', wch: 12 },
             { label: 'ชื่อ - นามสกุล', wch: 28 },
-            { label: 'สัญชาติ', wch: 11 },
+            { label: 'สัญชาติ', wch: 18 },
             { label: 'สาขา', wch: 10 },
             { label: 'สถานะ', wch: 10 },
             { label: 'ประเภท', wch: 13 },
             { label: 'ตำแหน่ง', wch: 22 },
             { label: 'วันเริ่มทำงาน', wch: 16 },
             { label: 'ระยะเวลาทำงาน', wch: 18 },
+            { label: 'เอกสาร', wch: 22 },
             { label: 'ค่าแรง/วัน (บาท)', wch: 15, z: '#,##0' },
             { label: 'เลขที่ LOGA', wch: 14 },
+            { label: 'ลิงก์รูป', wch: 30 },
           ],
-          rows: filteredEmployees.map((emp, i) => [
-            i + 1,
-            emp.hrCode || '',
-            emp.fullName || '',
-            isForeign(docOf(emp)) ? 'ต่างชาติ' : 'คนไทย',
-            String(emp.branch || '').toUpperCase(),
-            emp.status || 'ทำงาน',
-            emp.type || '',
-            emp.position || '',
-            formatDate(emp.startDate),
-            emp.status === 'ลาออก' ? '-' : calculateDuration(emp.startDate),
-            Number(emp.dailyWage) > 0 ? Number(emp.dailyWage) : null,
-            emp.loga || '',
-          ]),
+          rows: filteredEmployees.map((emp, i) => {
+            const doc = docOf(emp);
+            const foreign = isForeign(doc);
+            const issues = foreign ? docIssues(doc) : [];
+            const docText = !foreign ? '-'
+              : issues.length === 0 ? 'ปกติ'
+                : `${docLevel(issues[0].days) === 'expired' ? 'หมดอายุ' : 'ใกล้หมด'} ${issues.length} รายการ`;
+            return [
+              i + 1,
+              emp.hrCode || '',
+              emp.fullName || '',
+              foreign ? `ต่างชาติ${doc.country ? ` · ${doc.country}` : ''}` : 'ไทย',
+              String(emp.branch || '').toUpperCase(),
+              emp.status || 'ทำงาน',
+              emp.type || '',
+              emp.position || '',
+              formatDate(emp.startDate),
+              emp.status === 'ลาออก' ? '-' : calculateDuration(emp.startDate),
+              emp.status === 'ลาออก' ? '-' : docText,
+              Number(emp.dailyWage) > 0 ? Number(emp.dailyWage) : null,
+              emp.loga || '',
+              emp.photoUrl || '',
+            ];
+          }),
         }],
       });
       hotToast.success(`ส่งออก ${filteredEmployees.length} คนแล้ว`);
