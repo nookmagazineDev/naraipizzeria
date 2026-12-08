@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiCall } from '../lib/stockApi';
-import { Users, Loader2, Search, Gift, Image as ImageIcon, AlertCircle, Pencil, X, CheckCircle, Upload, ArrowLeftRight, Lock, FileSpreadsheet, Paperclip } from 'lucide-react';
+import { Users, Loader2, Search, Gift, Image as ImageIcon, AlertCircle, Pencil, X, CheckCircle, Upload, ArrowLeftRight, Lock, FileSpreadsheet, Paperclip, Download } from 'lucide-react';
 import EmployeeMovements from './EmployeeMovements';
 import { useBranches } from '../lib/useBranches';
 import { parseEmployeeWorkbook } from '../lib/employeeSheetImport';
+import { exportReportExcel } from '../lib/kitchenExport';
 import hotToast from 'react-hot-toast';
 import { NatBadge, DocStatusBadge, DocAlertPanel, EmployeeDocModal } from './EmployeeDocs';
 import { docIssues, isForeign, parseForeignSheet } from '../lib/employeeDocs';
@@ -824,6 +825,63 @@ export default function EmployeeList() {
 
   const foreignCount = employees.filter(emp => emp.status !== 'ลาออก' && isForeign(docOf(emp))).length;
 
+  /** ส่งออกรายชื่อที่แสดงอยู่ (หลังค้นหา/กรอง) เป็น Excel — รูปแบบเดียวกับรายงาน QC/RD (lib/kitchenExport.js) */
+  const handleExportExcel = async () => {
+    if (filteredEmployees.length === 0) { hotToast.error('ไม่มีข้อมูลให้ส่งออก'); return; }
+    const working = filteredEmployees.filter(e => e.status !== 'ลาออก').length;
+    const filters = [
+      searchTerm && `ค้นหา "${searchTerm}"`,
+      branchFilter && `สาขา ${String(branchFilter).toUpperCase()}`,
+      statusFilter && `สถานะ ${statusFilter}`,
+      typeFilter && `ประเภท ${typeFilter}`,
+      natFilter && `สัญชาติ: ${{ thai: 'คนไทย', foreign: 'ต่างชาติ', alert: 'เอกสารใกล้หมดอายุ' }[natFilter]}`,
+    ].filter(Boolean);
+    try {
+      await exportReportExcel({
+        filename: `รายชื่อพนักงาน_${todayYmd()}`,
+        meta: [
+          `ทั้งหมด ${filteredEmployees.length} คน · ทำงานอยู่ ${working} คน`,
+          filters.length ? `ตัวกรอง: ${filters.join(' · ')}` : 'ตัวกรอง: ทั้งหมด (ทุกสาขา)',
+        ],
+        sheets: [{
+          name: 'รายชื่อพนักงาน',
+          title: 'รายชื่อพนักงาน',
+          cols: [
+            { label: 'ลำดับ', wch: 7 },
+            { label: 'รหัส HR', wch: 12 },
+            { label: 'ชื่อ - นามสกุล', wch: 28 },
+            { label: 'สัญชาติ', wch: 11 },
+            { label: 'สาขา', wch: 10 },
+            { label: 'สถานะ', wch: 10 },
+            { label: 'ประเภท', wch: 13 },
+            { label: 'ตำแหน่ง', wch: 22 },
+            { label: 'วันเริ่มทำงาน', wch: 16 },
+            { label: 'ระยะเวลาทำงาน', wch: 18 },
+            { label: 'ค่าแรง/วัน (บาท)', wch: 15, z: '#,##0' },
+            { label: 'เลขที่ LOGA', wch: 14 },
+          ],
+          rows: filteredEmployees.map((emp, i) => [
+            i + 1,
+            emp.hrCode || '',
+            emp.fullName || '',
+            isForeign(docOf(emp)) ? 'ต่างชาติ' : 'คนไทย',
+            String(emp.branch || '').toUpperCase(),
+            emp.status || 'ทำงาน',
+            emp.type || '',
+            emp.position || '',
+            formatDate(emp.startDate),
+            emp.status === 'ลาออก' ? '-' : calculateDuration(emp.startDate),
+            Number(emp.dailyWage) > 0 ? Number(emp.dailyWage) : null,
+            emp.loga || '',
+          ]),
+        }],
+      });
+      hotToast.success(`ส่งออก ${filteredEmployees.length} คนแล้ว`);
+    } catch (err) {
+      hotToast.error(err?.message || 'ส่งออก Excel ไม่สำเร็จ');
+    }
+  };
+
   return (
     <div className="w-full">
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
@@ -906,6 +964,15 @@ export default function EmployeeList() {
               className="block w-full md:w-80 pl-10 pr-3 py-2 border border-slate-200 rounded-xl leading-5 bg-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500 sm:text-sm transition-colors"
             />
           </div>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={loading || filteredEmployees.length === 0}
+            title="ส่งออกรายชื่อที่แสดงอยู่ (ตามการค้นหาและตัวกรอง) เป็นไฟล์ Excel"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-white text-emerald-700 border border-emerald-200 hover:bg-emerald-50 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" /> ส่งออก Excel
+          </button>
           <label
             title="นำเข้าไฟล์ Excel DATA พนักงานต่างชาติ (สัญชาติ + เอกสาร + วันหมดอายุ)"
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border transition-colors shadow-sm ${importingDocs ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-wait' : 'bg-white text-purple-700 border-purple-200 hover:bg-purple-50 cursor-pointer'}`}
