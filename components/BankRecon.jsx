@@ -48,14 +48,16 @@ async function readBankFile(file) {
   return parseKshop(XLSX.utils.sheet_to_csv(ws, { rawNumbers: true }));
 }
 
-function Tile({ label, n, amt, tone, Icon, sub }) {
+function Tile({ label, n, amt, tone, Icon, sub, active, onClick }) {
   const t = { slate: 'text-slate-800', emerald: 'text-emerald-700', amber: 'text-amber-700', rose: 'text-rose-700', orange: 'text-orange-700' }[tone];
+  const ring = { slate: 'ring-slate-400', emerald: 'ring-emerald-400', amber: 'ring-amber-400', rose: 'ring-rose-400', orange: 'ring-orange-400' }[tone];
   return (
-    <div className="bg-white rounded-xl border border-slate-200 px-4 py-3">
+    <button type="button" onClick={onClick} title={active ? 'กดอีกครั้งเพื่อแสดงทุกกลุ่ม' : 'กดเพื่อดูเฉพาะกลุ่มนี้'}
+      className={`text-left bg-white rounded-xl border px-4 py-3 transition hover:shadow-md hover:border-slate-300 ${active ? `ring-2 ${ring} border-transparent shadow-md` : 'border-slate-200'}`}>
       <div className="text-[11px] text-slate-500 flex items-center gap-1"><Icon size={13} />{label}</div>
       <div className={`text-xl font-bold tabular-nums ${t}`}>{n.toLocaleString()} <span className="text-sm font-semibold">รายการ</span></div>
       <div className="text-[11px] text-slate-400 tabular-nums">{money(amt)} บาท{sub ? ` · ${sub}` : ''}</div>
-    </div>
+    </button>
   );
 }
 
@@ -63,6 +65,7 @@ function Section({ tone, Icon, title, count, hint, children, open = true, onTogg
   const c = {
     rose: 'border-rose-200 bg-rose-50 text-rose-800', orange: 'border-orange-200 bg-orange-50 text-orange-800',
     amber: 'border-amber-200 bg-amber-50 text-amber-800', emerald: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    slate: 'border-slate-200 bg-slate-50 text-slate-800',
   }[tone];
   const Head = onToggle ? 'button' : 'div';
   return (
@@ -76,6 +79,12 @@ function Section({ tone, Icon, title, count, hint, children, open = true, onTogg
     </div>
   );
 }
+
+const PILL = {
+  slip: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+  bill: 'bg-amber-50 border-amber-200 text-amber-700',
+  unmatched: 'bg-rose-50 border-rose-200 text-rose-700',
+};
 
 const th = 'text-left font-semibold px-3 py-2 text-[11px] text-slate-500 whitespace-nowrap';
 const td = 'px-3 py-2 text-[13px] align-top';
@@ -98,10 +107,17 @@ export default function BankRecon({ branchOf }) {
   const [sys, setSys] = useState(null);         // { slips, bills }
   const [outlet, setOutlet] = useState('');
   const [showOk, setShowOk] = useState(false);
+  const [view, setView] = useState('');        // '' = ทุกกลุ่ม · กดการ์ด = ดูเฉพาะกลุ่มนั้น
+  const listRef = useRef(null);
+  const pick = (v) => {
+    setView(cur => (cur === v ? '' : v));
+    setTimeout(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+  const shown = (v) => !view || view === v;
 
   const onFile = async (f) => {
     if (!f) return;
-    setErr(''); setSys(null); setFile(null); setLoading(true);
+    setErr(''); setSys(null); setFile(null); setLoading(true); setView('');
     try {
       const parsed = await readBankFile(f);
       setFile({ name: f.name, parsed });
@@ -137,6 +153,21 @@ export default function BankRecon({ branchOf }) {
     const mine = (x) => !outlet || String(x.outletID) === outlet;
     return reconcile({ bank: file.parsed.rows, slips: sys.slips.filter(mine), bills: sys.bills.filter(mine) });
   }, [file, sys, outlet]);
+
+  // ผลของเงินเข้าแต่ละรายการ (การ์ด "เงินเข้าธนาคาร")
+  const byBank = useMemo(() => {
+    const m = new Map();
+    if (!result) return m;
+    result.matchedSlip.forEach(x => m.set(x.bank.seq, {
+      kind: 'slip', label: x.how === 'ref' ? 'สลิป · เลข K SHOP' : 'สลิป · ยอด+เวลา',
+      detail: `${x.slip.orderNumber ? `บิล ${x.slip.orderNumber} · ` : ''}${x.slip.senderName || ''}${x.how === 'time' ? ` · ${gap(x.diff)}` : ''}`,
+    }));
+    result.matchedBill.forEach(x => m.set(x.bank.seq, {
+      kind: 'bill', label: 'บิลไม่ได้ตรวจสลิป', detail: `บิล ${x.bill.orderNumber} · ${hm(x.bill.at)} · ${x.bill.method} · ${gap(x.diff)}`,
+    }));
+    result.unmatchedBank.forEach(x => m.set(x.bank.seq, { kind: 'unmatched', label: 'หาไม่เจอ', detail: x.hint }));
+    return m;
+  }, [result]);
 
   const pickOutlet = (v) => { setOutlet(v); if (file) remember(file.parsed.merchantId, v); };
 
@@ -249,11 +280,16 @@ export default function BankRecon({ branchOf }) {
 
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <Tile label="เงินเข้าธนาคาร" n={st.bank.n} amt={st.bank.amt} tone="slate" Icon={Banknote}
+              active={view === 'bank'} onClick={() => pick('bank')}
               sub={`K PLUS ${p.rows.filter(r => r.sof === 'KPLUS').length} · พร้อมเพย์ ${p.rows.filter(r => r.sof === 'PROMPT-PAY').length}`} />
-            <Tile label="ตรงกับสลิปที่ตรวจผ่าน" n={st.slip.n} amt={st.slip.amt} tone="emerald" Icon={CheckCircle2} sub={st.slip.byRef ? `ด้วยเลข ${st.slip.byRef}` : ''} />
-            <Tile label="ตรงกับบิลที่ไม่ได้ตรวจสลิป" n={st.bill.n} amt={st.bill.amt} tone="amber" Icon={HelpCircle} sub="ให้ดูว่าตรงไหม" />
-            <Tile label="เงินเข้า แต่หาในระบบไม่เจอ" n={st.unmatched.n} amt={st.unmatched.amt} tone="rose" Icon={XCircle} />
-            <Tile label="ระบบว่าโอน แต่ธนาคารไม่มี" n={st.noBank.n} amt={st.noBank.amt} tone="orange" Icon={AlertTriangle} />
+            <Tile label="ตรงกับสลิปที่ตรวจผ่าน" n={st.slip.n} amt={st.slip.amt} tone="emerald" Icon={CheckCircle2} sub={st.slip.byRef ? `ด้วยเลข ${st.slip.byRef}` : ''}
+              active={view === 'slip'} onClick={() => pick('slip')} />
+            <Tile label="ตรงกับบิลที่ไม่ได้ตรวจสลิป" n={st.bill.n} amt={st.bill.amt} tone="amber" Icon={HelpCircle} sub="ให้ดูว่าตรงไหม"
+              active={view === 'bill'} onClick={() => pick('bill')} />
+            <Tile label="เงินเข้า แต่หาในระบบไม่เจอ" n={st.unmatched.n} amt={st.unmatched.amt} tone="rose" Icon={XCircle}
+              active={view === 'unmatched'} onClick={() => pick('unmatched')} />
+            <Tile label="ระบบว่าโอน แต่ธนาคารไม่มี" n={st.noBank.n} amt={st.noBank.amt} tone="orange" Icon={AlertTriangle}
+              active={view === 'noBank'} onClick={() => pick('noBank')} />
           </div>
 
           {sys && !sys.slips.length && !sys.bills.length && (
@@ -262,7 +298,41 @@ export default function BankRecon({ branchOf }) {
             </div>
           )}
 
-          <Section tone="rose" Icon={XCircle} title="เงินเข้าธนาคาร แต่หาในระบบไม่เจอ"
+          <div ref={listRef} className="scroll-mt-4" />
+          {view && (
+            <div className="flex items-center gap-2 text-[12px] text-slate-500 px-1">
+              แสดงเฉพาะกลุ่มที่เลือก
+              <button onClick={() => setView('')} className="font-semibold text-amber-700 hover:underline">แสดงทุกกลุ่ม</button>
+            </div>
+          )}
+
+          {view === 'bank' && (
+            <Section tone="slate" Icon={Banknote} title="เงินเข้าธนาคารทั้งหมด (ตามไฟล์ K SHOP)"
+              count={`${st.bank.n} รายการ · ${money(st.bank.amt)} บาท`}>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[900px]">
+                  <thead className="bg-slate-50"><tr>
+                    <th className={th}>เงินเข้า</th><th className={`${th} text-right`}>จำนวน</th><th className={th}>ช่องทาง</th><th className={th}>เลข K SHOP</th>
+                    <th className={th}>ผล</th><th className={th}>คู่ในระบบ</th>
+                  </tr></thead>
+                  <tbody>
+                    {p.rows.map(r => {
+                      const x = byBank.get(r.seq) || {};
+                      return (
+                        <tr key={r.seq} className="border-t border-slate-100">
+                          <BankCells r={r} tone={x.kind === 'unmatched' ? 'text-rose-700' : ''} />
+                          <td className={td}><span className={`text-[11px] px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap ${PILL[x.kind] || ''}`}>{x.label}</span></td>
+                          <td className={`${td} text-[12px] text-slate-500`}>{x.detail}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+          )}
+
+          {shown('unmatched') && <Section tone="rose" Icon={XCircle} title="เงินเข้าธนาคาร แต่หาในระบบไม่เจอ"
             count={`${st.unmatched.n} รายการ · ${money(st.unmatched.amt)} บาท`} hint="ไม่มีสลิปที่ตรวจผ่าน และไม่มีบิลเงินโอนที่ยอดตรงในช่วงเวลานั้น">
             {result.unmatchedBank.length ? (
               <div className="overflow-x-auto">
@@ -279,9 +349,9 @@ export default function BankRecon({ branchOf }) {
                 </table>
               </div>
             ) : <p className="px-4 py-3 text-sm text-emerald-700">ไม่มี — เงินเข้าทุกรายการหาเจอในระบบ</p>}
-          </Section>
+          </Section>}
 
-          <Section tone="orange" Icon={AlertTriangle} title="ระบบบันทึกว่าโอน แต่ไม่มีเงินเข้าธนาคาร"
+          {shown('noBank') && <Section tone="orange" Icon={AlertTriangle} title="ระบบบันทึกว่าโอน แต่ไม่มีเงินเข้าธนาคาร"
             count={`${st.noBank.n} รายการ · ${money(st.noBank.amt)} บาท`}
             hint="ควรตรวจ — สลิปปลอม/สลิปเก่า, กดวิธีชำระผิด หรือลูกค้าโอนเข้าบัญชีอื่นที่ไม่ใช่ K SHOP นี้">
             {result.noBank.length ? (
@@ -304,9 +374,9 @@ export default function BankRecon({ branchOf }) {
                 </table>
               </div>
             ) : <p className="px-4 py-3 text-sm text-emerald-700">ไม่มี — ทุกบิลที่บันทึกว่าโอนมีเงินเข้าจริง</p>}
-          </Section>
+          </Section>}
 
-          <Section tone="amber" Icon={HelpCircle} title="ประกบเงินเข้า ↔ บิลที่ไม่ได้ผ่านการตรวจสลิป"
+          {shown('bill') && <Section tone="amber" Icon={HelpCircle} title="ประกบเงินเข้า ↔ บิลที่ไม่ได้ผ่านการตรวจสลิป"
             count={`${st.bill.n} คู่ · ${money(st.bill.amt)} บาท`} hint="พนักงานรับโอนเอง ไม่ได้ให้ลูกค้าแนบสลิป — ดูว่าคู่ไหนตรงกัน">
             {result.matchedBill.length ? (
               <div className="overflow-x-auto">
@@ -335,10 +405,11 @@ export default function BankRecon({ branchOf }) {
                 </table>
               </div>
             ) : <p className="px-4 py-3 text-sm text-slate-500">ไม่มีบิลเงินโอนที่ไม่ได้ผ่านการตรวจสลิป</p>}
-          </Section>
+          </Section>}
 
-          <Section tone="emerald" Icon={CheckCircle2} title="ตรงกับสลิปที่ตรวจผ่านแล้ว"
-            count={`${st.slip.n} รายการ · ${money(st.slip.amt)} บาท`} open={showOk} onToggle={() => setShowOk(v => !v)}>
+          {shown('slip') && <Section tone="emerald" Icon={CheckCircle2} title="ตรงกับสลิปที่ตรวจผ่านแล้ว"
+            count={`${st.slip.n} รายการ · ${money(st.slip.amt)} บาท`}
+            open={showOk || view === 'slip'} onToggle={view === 'slip' ? undefined : () => setShowOk(v => !v)}>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[900px]">
                 <thead className="bg-slate-50"><tr>
@@ -362,7 +433,7 @@ export default function BankRecon({ branchOf }) {
                 </tbody>
               </table>
             </div>
-          </Section>
+          </Section>}
         </>
       )}
     </div>
