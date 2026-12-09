@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { X, Receipt, CheckCircle2, XCircle, AlertTriangle, AlertCircle, Clock, Banknote, ArrowRight } from 'lucide-react';
+import { X, Receipt, CheckCircle2, XCircle, AlertTriangle, AlertCircle, Clock, Banknote, ArrowRight, Image as ImageIcon } from 'lucide-react';
 import { sofLabel } from '../lib/bankRecon';
 
 /*
@@ -44,7 +44,11 @@ function BankLine({ hit, amount }) {
   );
 }
 
-export default function TableDayModal({ table, focus, dateText, branchText, bills, slips, result, onClose }) {
+const ImgBtn = ({ s, onImage }) => (s.hasImage && onImage
+  ? <button type="button" onClick={() => onImage(s)} className="inline-flex items-center gap-0.5 text-amber-700 hover:underline font-semibold"><ImageIcon size={12} />ดูสลิป</button>
+  : null);
+
+export default function TableDayModal({ table, focus, dateText, branchText, bills, slips, result, onClose, onImage }) {
   const focusRef = useRef(null);
   // บิลที่กดเข้ามา → เลื่อนไปหาและเน้นไว้ (โต๊ะหนึ่งมีหลายบิลต่อวัน)
   useEffect(() => { focusRef.current?.scrollIntoView({ block: 'center' }); }, [focus]);
@@ -124,6 +128,7 @@ export default function TableDayModal({ table, focus, dateText, branchText, bill
                     <span className="tabular-nums font-semibold">{s.amount == null ? '—' : money(s.amount)}</span>
                     {s.transRef && <span className="font-mono text-[11px] text-slate-500">{s.transRef}</span>}
                     {s.senderName && <span className="text-slate-500">{s.senderName}</span>}
+                    <ImgBtn s={s} onImage={onImage} />
                     {s.kind !== 'passed' && s.reason && <span className="w-full text-[11px] text-slate-400">{s.reason}</span>}
                   </div>
                 ))}
@@ -148,6 +153,7 @@ export default function TableDayModal({ table, focus, dateText, branchText, bill
                       {s.transRef && <span className="font-mono text-[11px] text-slate-500">{s.transRef}</span>}
                       {s.senderName && <span className="text-slate-500">{s.senderName}</span>}
                       {s.orderNumber && <span className="text-slate-400">บิล {s.orderNumber}</span>}
+                      <ImgBtn s={s} onImage={onImage} />
                       {s.reason && s.kind !== 'passed' && <span className="w-full text-[11px] text-slate-400">{s.reason}</span>}
                       {hit && <div className="w-full"><BankLine hit={hit} amount={s.amount} /></div>}
                     </div>

@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useRef } from 'react';
 import {
   Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle, HelpCircle, Banknote, ArrowLeftRight,
-  Download, ChevronDown, ChevronRight, Loader2, AlertCircle, Hash,
+  Download, ChevronDown, ChevronRight, Loader2, AlertCircle, Hash, Image as ImageIcon, CornerDownRight,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { addSheet } from '../lib/xlsxSheet';
 import TableDayModal from './TableDayModal';
+import SlipImageModal from './SlipImageModal';
 import { dateLabel } from '../lib/thaiDate';
 import {
   parseKshop, reconcile, sofLabel, SLIP_WINDOW, BILL_BEFORE, BILL_AFTER,
@@ -90,6 +91,84 @@ const PILL = {
 const th = 'text-left font-semibold px-3 py-2 text-[11px] text-slate-500 whitespace-nowrap';
 const td = 'px-3 py-2 text-[13px] align-top';
 
+const SLIP_KIND = {
+  passed: ['ผ่าน', 'bg-emerald-50 border-emerald-200 text-emerald-700'],
+  failed: ['ไม่ผ่าน', 'bg-rose-50 border-rose-200 text-rose-700'],
+};
+const slipKind = (s) => SLIP_KIND[s.kind] || ['ตรวจไม่ได้', 'bg-slate-100 border-slate-200 text-slate-600'];
+const bankText = (r) => `${r.time} · ${money(r.amount)} · ${sofLabel(r.sof)}`;
+
+/** ปุ่มดูรูปสลิป (มีรูปเท่านั้น) */
+const SlipImgBtn = ({ s, onImage }) => (s?.hasImage
+  ? <button type="button" onClick={() => onImage(s)} title="ดูรูปสลิป"
+      className="inline-flex items-center gap-0.5 text-amber-700 hover:underline font-semibold"><ImageIcon size={12} />ดูสลิป</button>
+  : null);
+
+/** สลิป 1 ใบแบบย่อ: ผล · เวลา · ยอด · บิล/โต๊ะ · ผู้โอน · เลขอ้างอิง · ดูสลิป */
+function SlipChip({ s, Tbl, onImage }) {
+  const [label, cls] = slipKind(s);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <span className={`text-[10px] px-1.5 rounded-full border font-semibold ${cls}`}>สลิป{label}</span>
+      <span className="tabular-nums">{hm(s.slipAt || s.at)} · {s.amount == null ? '—' : money(s.amount)}</span>
+      {s.orderNumber && <span className="font-mono text-amber-700">{s.orderNumber}</span>}
+      <Tbl t={s.tableNo} order={s.orderNumber} small />
+      {s.senderName && <span>{s.senderName}</span>}
+      {s.transRef && <span className="font-mono text-[10px] text-slate-400">{s.transRef}</span>}
+      <SlipImgBtn s={s} onImage={onImage} />
+    </span>
+  );
+}
+
+/**
+ * รายละเอียดของสิ่งที่คำใบ้พูดถึง (lib/bankRecon.js → near)
+ *   เงินเข้าหาไม่เจอ:    { slip, match? } | { bill }
+ *   ระบบว่าโอนไม่มีเงิน: { bank, match? }   (match.kind = 'slip' | 'bill')
+ */
+function NearBox({ near, Tbl, onImage }) {
+  if (!near) return null;
+  const line = 'mt-1 flex items-start gap-1 text-[11px] text-slate-600';
+  const how = (m) => (m.how === 'ref' ? 'เลข K SHOP' : `ยอด+เวลา ${gap(m.diff)}`);
+  return (
+    <div className="mt-1 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5">
+      {near.slip && <div className="text-[11px] text-slate-600"><SlipChip s={near.slip} Tbl={Tbl} onImage={onImage} /></div>}
+      {near.slip && near.match && (
+        <div className={line}><CornerDownRight size={12} className="shrink-0 mt-0.5 text-slate-400" />
+          <span>ใช้จับคู่กับเงินเข้า <b className="tabular-nums">{bankText(near.match.bank)}</b>
+            {near.match.bank.ref && <span className="font-mono text-[10px] text-slate-400"> {near.match.bank.ref}</span>}
+            <span className="text-slate-400"> ({how(near.match)})</span></span>
+        </div>
+      )}
+      {near.bill && (
+        <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-1.5">
+          <span className="text-[10px] px-1.5 rounded-full border font-semibold bg-amber-50 border-amber-200 text-amber-700">บิล</span>
+          <span className="font-mono text-amber-700">{near.bill.orderNumber}</span>
+          <span className="tabular-nums">{hm(near.bill.at)} · {money(near.bill.total)}</span>
+          <Tbl t={near.bill.tableNo} order={near.bill.orderNumber} small />
+          <span>{near.bill.method || '—'}{near.bill.staff ? ` · ${near.bill.staff}` : ''}</span>
+        </div>
+      )}
+      {near.bank && (
+        <div className="text-[11px] text-slate-600">
+          เงินเข้า <b className="tabular-nums">{bankText(near.bank)}</b>
+          {near.bank.ref && <span className="font-mono text-[10px] text-slate-400"> {near.bank.ref}</span>}
+        </div>
+      )}
+      {near.bank && near.match && (
+        <div className={line}><CornerDownRight size={12} className="shrink-0 mt-0.5 text-slate-400" />
+          {near.match.kind === 'slip'
+            ? <span className="flex flex-wrap items-center gap-x-1.5">จับคู่กับ <SlipChip s={near.match.slip} Tbl={Tbl} onImage={onImage} /><span className="text-slate-400">({how(near.match)})</span></span>
+            : <span className="flex flex-wrap items-center gap-x-1.5">จับคู่กับบิล <span className="font-mono text-amber-700">{near.match.bill.orderNumber}</span>
+                <span className="tabular-nums">{hm(near.match.bill.at)} · โอน {money(near.match.bill.transfer)}</span>
+                <Tbl t={near.match.bill.tableNo} order={near.match.bill.orderNumber} small />
+                <span>{near.match.bill.method || '—'}{near.match.bill.staff ? ` · ${near.match.bill.staff}` : ''}</span>
+                <span className="text-slate-400">({gap(near.match.diff)})</span></span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const BankCells = ({ r, tone = '' }) => (
   <>
     <td className={`${td} tabular-nums font-semibold whitespace-nowrap`}>{r.time}</td>
@@ -162,6 +241,7 @@ export default function BankRecon({ branchOf }) {
 
   // กดที่โต๊ะ → บิล/สลิป/เงินเข้าทั้งหมดของโต๊ะนั้น (TableDayModal)
   const [tableOpen, setTableOpen] = useState(null);
+  const [slipImg, setSlipImg] = useState(null);   // สลิปที่กำลังดูรูป
   const Tbl = ({ t, small, order }) => (t
     ? <button type="button" onClick={() => setTableOpen({ t, order })} title="ดูข้อมูลของโต๊ะนี้"
         className={`font-semibold text-sky-700 hover:underline ${small ? 'text-[11px]' : ''}`}>{small ? `โต๊ะ ${t}` : t}</button>
@@ -355,7 +435,7 @@ export default function BankRecon({ branchOf }) {
                     {result.unmatchedBank.map(u => (
                       <tr key={u.bank.seq} className="border-t border-slate-100">
                         <BankCells r={u.bank} tone="text-rose-700" />
-                        <td className={`${td} text-[12px] text-slate-500`}>{u.hint}</td>
+                        <td className={`${td} text-[12px] text-slate-500`}>{u.hint}<NearBox near={u.near} Tbl={Tbl} onImage={setSlipImg} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -378,9 +458,9 @@ export default function BankRecon({ branchOf }) {
                         <td className={`${td} font-mono text-[12px] font-semibold text-amber-700`}>{x.orderNumber || '—'}</td>
                         <td className={td}><Tbl t={x.tableNo} order={x.orderNumber} /></td>
                         <td className={`${td} text-right tabular-nums font-bold text-orange-700`}>{money(x.amount)}</td>
-                        <td className={`${td} text-[12px]`}>{x.method}{x.source === 'slip' && x.slip?.transRef ? <div className="font-mono text-[11px] text-slate-400">{x.slip.transRef}</div> : null}</td>
+                        <td className={`${td} text-[12px]`}>{x.method}{x.source === 'slip' && x.slip?.transRef ? <div className="font-mono text-[11px] text-slate-400">{x.slip.transRef}</div> : null}{x.source === 'slip' && <div className="text-[11px]"><SlipImgBtn s={x.slip} onImage={setSlipImg} /></div>}</td>
                         <td className={`${td} text-[12px]`}>{x.by || '—'}</td>
-                        <td className={`${td} text-[12px] text-slate-500`}>{x.hint}</td>
+                        <td className={`${td} text-[12px] text-slate-500`}>{x.hint}<NearBox near={x.near} Tbl={Tbl} onImage={setSlipImg} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -439,7 +519,7 @@ export default function BankRecon({ branchOf }) {
                           : <span className="text-slate-500">ยอด+เวลา {gap(m.diff)}{m.crowded ? ' · ยอดซ้ำ' : ''}</span>}
                       </td>
                       <td className={`${td} font-mono text-[12px] text-amber-700 font-semibold`}>{m.slip.orderNumber || '—'}<div className="font-sans"><Tbl t={m.slip.tableNo} order={m.slip.orderNumber} small /></div></td>
-                      <td className={`${td} font-mono text-[12px] text-slate-500`}>{m.slip.transRef || '—'}</td>
+                      <td className={`${td} font-mono text-[12px] text-slate-500`}>{m.slip.transRef || '—'}<div className="font-sans text-[11px]"><SlipImgBtn s={m.slip} onImage={setSlipImg} /></div></td>
                       <td className={`${td} text-[12px]`}>{m.slip.senderName || '—'}</td>
                     </tr>
                   ))}
@@ -453,7 +533,11 @@ export default function BankRecon({ branchOf }) {
       {tableOpen && result && (
         <TableDayModal table={tableOpen.t} focus={tableOpen.order} bills={mine.bills} slips={mine.slips} result={result}
           dateText={p.dates.map(dateLabel).join(', ')} branchText={outlet ? branchOf(outlet) : ''}
-          onClose={() => setTableOpen(null)} />
+          onClose={() => setTableOpen(null)} onImage={setSlipImg} />
+      )}
+      {slipImg && (
+        <SlipImageModal id={slipImg.id} onClose={() => setSlipImg(null)}
+          caption={[hm(slipImg.slipAt || slipImg.at), slipImg.amount != null && `${money(slipImg.amount)} บาท`, slipImg.orderNumber, slipImg.senderName].filter(Boolean).join(' · ')} />
       )}
     </div>
   );
