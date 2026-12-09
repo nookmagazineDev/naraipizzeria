@@ -9,6 +9,7 @@ import { useBranches } from '../lib/useBranches';
 import { normalizeOutletId } from '../lib/branches';
 import { dateLabel } from '../lib/thaiDate';
 import BankRecon from './BankRecon';
+import SlipImageModal from './SlipImageModal';
 
 /*
  * ACC › ตรวจรายการโอนเงิน — สลิปที่ลูกค้าแนบผ่านหน้าสั่งอาหารของหำไหล (HumLai POS)
@@ -109,32 +110,6 @@ function Modal({ title, onClose, children, wide }) {
         <div className="overflow-y-auto p-5">{children}</div>
       </div>
     </div>
-  );
-}
-
-function ImageModal({ id, onClose }) {
-  const [state, setState] = useState({ url: '', err: '' });
-  useEffect(() => {
-    let url = '';
-    let alive = true;
-    fetch(`/api/humlai-slips?image=${id}`, { cache: 'no-store' })
-      .then(async (r) => {
-        if (!r.ok) {
-          const j = await r.json().catch(() => ({}));
-          throw new Error(j.message || `HTTP ${r.status}`);
-        }
-        url = URL.createObjectURL(await r.blob());
-        if (alive) setState({ url, err: '' });
-      })
-      .catch(err => { if (alive) setState({ url: '', err: err.message }); });
-    return () => { alive = false; if (url) URL.revokeObjectURL(url); };
-  }, [id]);
-  return (
-    <Modal title={`รูปสลิป #${id}`} onClose={onClose}>
-      {state.err ? <p className="text-sm text-rose-600 flex gap-1.5"><AlertCircle size={16} className="shrink-0 mt-0.5" />{state.err}</p>
-        : state.url ? <img src={state.url} alt="สลิปโอนเงิน" className="mx-auto max-h-[70vh] rounded-lg border border-slate-200" />
-          : <p className="text-sm text-slate-500 flex items-center gap-2"><Loader2 size={16} className="animate-spin" /> กำลังโหลดรูป…</p>}
-    </Modal>
   );
 }
 
@@ -522,7 +497,7 @@ function SlipList() {
       </div>
 
       {billSlip && <BillModal slip={billSlip} branchOf={branchOf} onClose={() => setBillSlip(null)} onImage={setImageId} />}
-      {imageId && <ImageModal id={imageId} onClose={() => setImageId(null)} />}
+      {imageId && <SlipImageModal id={imageId} onClose={() => setImageId(null)} />}
     </div>
   );
 }
