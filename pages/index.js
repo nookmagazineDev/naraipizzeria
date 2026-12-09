@@ -20,6 +20,7 @@ import {
   Calendar,
   Layers,
   ArrowRightLeft,
+  Banknote,
   Eye,
   CheckCircle,
   XCircle,
@@ -60,6 +61,7 @@ import OtherExpense from '../components/OtherExpense';
 import BranchSupReport from '../components/BranchSupReport';
 import TaxInvoice from '../components/TaxInvoice';
 import MemberLookup from '../components/MemberLookup';
+import TransferCheck from '../components/TransferCheck';
 import BranchFoodCost from '../components/BranchFoodCost';
 import DashboardCostSummary from '../components/DashboardCostSummary';
 import QcRdMenu from '../components/QcRdMenu';
@@ -734,7 +736,7 @@ const FRANCHISE_TITLES = {
    ที่นี่เก็บเฉพาะ "หน้าตา" ของแต่ละกลุ่ม/เมนู (ไอคอนและสี) ซึ่งเป็นเรื่องของหน้าเว็บล้วน ๆ */
 const MENU_ICONS = {
   dashboard: LayoutDashboard, sales: TrendingUp, dailySale: Receipt, details: Layers,
-  itemSearch: Search, taxInvoice: FileText, otherExpense: DollarSign, supReport: Truck, memberLookup: Users, foodCost: Coins,
+  itemSearch: Search, taxInvoice: FileText, otherExpense: DollarSign, supReport: Truck, memberLookup: Users, transferCheck: Banknote, foodCost: Coins,
   stockList: PackageSearch, stockTotal: Eye, stockUsagePerHead: BarChart3, monthEnd: Calendar, scrapReport: ArrowRightLeft,
   employeeList: Users, attendance: Fingerprint, salaryReport: Wallet, uniformReport: ShoppingBag, branchList: Building2,
   branchUsers: KeyRound,
@@ -2727,6 +2729,7 @@ export default function App() {
                 {activeTab === 'otherExpense' && <DollarSign size={20} className="text-amber-600" />}
                 {activeTab === 'supReport' && <Truck size={20} className="text-amber-600" />}
                 {activeTab === 'memberLookup' && <Users size={20} className="text-amber-600" />}
+                {activeTab === 'transferCheck' && <Banknote size={20} className="text-amber-600" />}
                 {activeTab === 'foodCost' && <Coins size={20} className="text-amber-600" />}
                 {activeTab === 'qcrdMenu' && <FileText size={20} className="text-amber-600" />}
                 {activeTab === 'qcrdItems' && <ClipboardList size={20} className="text-amber-600" />}
@@ -2760,6 +2763,7 @@ export default function App() {
                   : activeTab === 'otherExpense' ? 'ค่าใช้จ่ายอื่นๆ'
                   : activeTab === 'supReport' ? 'รายงานจากซัพหน้าสาขา'
                   : activeTab === 'memberLookup' ? 'ค้นหาสมาชิก (ทุกบิลของสาขาหลัก)'
+                  : activeTab === 'transferCheck' ? 'ตรวจรายการโอนเงิน (สลิปที่ลูกค้าหำไหลแนบ)'
                   : activeTab === 'foodCost' ? 'ต้นทุนใบเบิกสาขา (Total Food Cost)'
                   : activeTab === 'qcrdMenu' ? 'QC/RD — เมนูและสูตร'
                   : activeTab === 'qcrdItems' ? 'QC/RD — วัตถุดิบ'
@@ -2862,6 +2866,7 @@ export default function App() {
 
             {/* ACC: ค้นหาสมาชิก — ทุกบิลในฐาน NaraiPos ตามเลขสมาชิก (ช่อง MemberTel) ไม่จำกัดช่วงวันที่ */}
             {activeTab === 'memberLookup' && <MemberLookup />}
+            {activeTab === 'transferCheck' && <TransferCheck />}
 
             {/* ACC: ต้นทุนใบเบิกสาขา — Total Food Cost ทุกสาขา ชุดเดียวกับหน้าสรุปกำไรของแดชบอร์ดสาขา */}
             {activeTab === 'foodCost' && <BranchFoodCost />}
