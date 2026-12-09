@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { addSheet } from '../lib/xlsxSheet';
+import TableDayModal from './TableDayModal';
 import { dateLabel } from '../lib/thaiDate';
 import {
   parseKshop, reconcile, sofLabel, SLIP_WINDOW, BILL_BEFORE, BILL_AFTER,
@@ -148,22 +149,34 @@ export default function BankRecon({ branchOf }) {
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [sys, branchOf]);
 
+  const mine = useMemo(() => {
+    if (!sys) return { slips: [], bills: [] };
+    const ok = (x) => !outlet || String(x.outletID) === outlet;
+    return { slips: sys.slips.filter(ok), bills: sys.bills.filter(ok) };
+  }, [sys, outlet]);
+
   const result = useMemo(() => {
     if (!file || !sys) return null;
-    const mine = (x) => !outlet || String(x.outletID) === outlet;
-    return reconcile({ bank: file.parsed.rows, slips: sys.slips.filter(mine), bills: sys.bills.filter(mine) });
-  }, [file, sys, outlet]);
+    return reconcile({ bank: file.parsed.rows, slips: mine.slips, bills: mine.bills });
+  }, [file, sys, mine]);
+
+  // กดที่โต๊ะ → บิล/สลิป/เงินเข้าทั้งหมดของโต๊ะนั้น (TableDayModal)
+  const [tableOpen, setTableOpen] = useState(null);
+  const Tbl = ({ t, small, order }) => (t
+    ? <button type="button" onClick={() => setTableOpen({ t, order })} title="ดูข้อมูลของโต๊ะนี้"
+        className={`font-semibold text-sky-700 hover:underline ${small ? 'text-[11px]' : ''}`}>{small ? `โต๊ะ ${t}` : t}</button>
+    : (small ? null : '—'));
 
   // ผลของเงินเข้าแต่ละรายการ (การ์ด "เงินเข้าธนาคาร")
   const byBank = useMemo(() => {
     const m = new Map();
     if (!result) return m;
     result.matchedSlip.forEach(x => m.set(x.bank.seq, {
-      kind: 'slip', label: x.how === 'ref' ? 'สลิป · เลข K SHOP' : 'สลิป · ยอด+เวลา',
+      kind: 'slip', table: x.slip.tableNo, order: x.slip.orderNumber, label: x.how === 'ref' ? 'สลิป · เลข K SHOP' : 'สลิป · ยอด+เวลา',
       detail: `${x.slip.orderNumber ? `บิล ${x.slip.orderNumber} · ` : ''}${x.slip.senderName || ''}${x.how === 'time' ? ` · ${gap(x.diff)}` : ''}`,
     }));
     result.matchedBill.forEach(x => m.set(x.bank.seq, {
-      kind: 'bill', label: 'บิลไม่ได้ตรวจสลิป', detail: `บิล ${x.bill.orderNumber} · ${hm(x.bill.at)} · ${x.bill.method} · ${gap(x.diff)}`,
+      kind: 'bill', table: x.bill.tableNo, order: x.bill.orderNumber, label: 'บิลไม่ได้ตรวจสลิป', detail: `บิล ${x.bill.orderNumber} · ${hm(x.bill.at)} · ${x.bill.method} · ${gap(x.diff)}`,
     }));
     result.unmatchedBank.forEach(x => m.set(x.bank.seq, { kind: 'unmatched', label: 'หาไม่เจอ', detail: x.hint }));
     return m;
@@ -322,7 +335,7 @@ export default function BankRecon({ branchOf }) {
                         <tr key={r.seq} className="border-t border-slate-100">
                           <BankCells r={r} tone={x.kind === 'unmatched' ? 'text-rose-700' : ''} />
                           <td className={td}><span className={`text-[11px] px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap ${PILL[x.kind] || ''}`}>{x.label}</span></td>
-                          <td className={`${td} text-[12px] text-slate-500`}>{x.detail}</td>
+                          <td className={`${td} text-[12px] text-slate-500`}>{x.table && <span className="mr-1.5"><Tbl t={x.table} order={x.order} small /></span>}{x.detail}</td>
                         </tr>
                       );
                     })}
@@ -363,7 +376,7 @@ export default function BankRecon({ branchOf }) {
                       <tr key={i} className="border-t border-slate-100">
                         <td className={`${td} tabular-nums font-semibold`}>{hm(x.at)}</td>
                         <td className={`${td} font-mono text-[12px] font-semibold text-amber-700`}>{x.orderNumber || '—'}</td>
-                        <td className={td}>{x.tableNo || '—'}</td>
+                        <td className={td}><Tbl t={x.tableNo} order={x.orderNumber} /></td>
                         <td className={`${td} text-right tabular-nums font-bold text-orange-700`}>{money(x.amount)}</td>
                         <td className={`${td} text-[12px]`}>{x.method}{x.source === 'slip' && x.slip?.transRef ? <div className="font-mono text-[11px] text-slate-400">{x.slip.transRef}</div> : null}</td>
                         <td className={`${td} text-[12px]`}>{x.by || '—'}</td>
@@ -390,7 +403,7 @@ export default function BankRecon({ branchOf }) {
                       <tr key={m.bank.seq} className={`border-t border-slate-100 ${m.crowded ? 'bg-sky-50/50' : ''}`}>
                         <BankCells r={m.bank} />
                         <td className="text-center text-slate-300 align-top pt-2"><ArrowLeftRight size={14} className="inline" /></td>
-                        <td className={`${td} font-mono text-[12px] font-semibold text-amber-700`}>{m.bill.orderNumber}</td>
+                        <td className={`${td} font-mono text-[12px] font-semibold text-amber-700`}>{m.bill.orderNumber}<div className="font-sans"><Tbl t={m.bill.tableNo} order={m.bill.orderNumber} small /></div></td>
                         <td className={`${td} tabular-nums`}>{hm(m.bill.at)}</td>
                         <td className={`${td} text-right tabular-nums font-bold`}>{money(m.bill.transfer)}{m.bill.total > m.bill.transfer + 0.005 && <div className="text-[10px] font-normal text-slate-400">บิล {money(m.bill.total)}</div>}</td>
                         <td className={`${td} text-[12px] text-slate-500`}>{m.bill.method} · {m.bill.staff || '—'}</td>
@@ -425,7 +438,7 @@ export default function BankRecon({ branchOf }) {
                           ? <span className="text-emerald-700 font-semibold">เลข K SHOP</span>
                           : <span className="text-slate-500">ยอด+เวลา {gap(m.diff)}{m.crowded ? ' · ยอดซ้ำ' : ''}</span>}
                       </td>
-                      <td className={`${td} font-mono text-[12px] text-amber-700 font-semibold`}>{m.slip.orderNumber || '—'}</td>
+                      <td className={`${td} font-mono text-[12px] text-amber-700 font-semibold`}>{m.slip.orderNumber || '—'}<div className="font-sans"><Tbl t={m.slip.tableNo} order={m.slip.orderNumber} small /></div></td>
                       <td className={`${td} font-mono text-[12px] text-slate-500`}>{m.slip.transRef || '—'}</td>
                       <td className={`${td} text-[12px]`}>{m.slip.senderName || '—'}</td>
                     </tr>
@@ -435,6 +448,12 @@ export default function BankRecon({ branchOf }) {
             </div>
           </Section>}
         </>
+      )}
+
+      {tableOpen && result && (
+        <TableDayModal table={tableOpen.t} focus={tableOpen.order} bills={mine.bills} slips={mine.slips} result={result}
+          dateText={p.dates.map(dateLabel).join(', ')} branchText={outlet ? branchOf(outlet) : ''}
+          onClose={() => setTableOpen(null)} />
       )}
     </div>
   );
