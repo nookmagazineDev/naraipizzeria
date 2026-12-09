@@ -27,6 +27,22 @@ host-server อ่านฐานนั้นแบบอ่านอย่า�
 1. `update-api.bat` — host-server ได้เส้น `/humlai/*`
 2. `update-office.bat` — หน้าเว็บเริ่มรวมยอด UHC
 
+## ACC › ตรวจรายการโอนเงิน (สลิปที่ลูกค้าแนบ)
+
+สลิปที่ลูกค้าแนบผ่านหน้าสั่งอาหารของ HumLai ถูกตรวจกับธนาคารแล้วเก็บไว้ที่ `HumLaiPOS.dbo.SlipChecks`
+เมนูนี้อ่านตารางนั้นมาแสดง พร้อมเลขอ้างอิงธนาคาร ผลตรวจ สลิปซ้ำ บิลที่จ่าย และรูปสลิป · ส่งออก Excel ได้
+
+| ชั้น | ที่ |
+|---|---|
+| ตรรกะ | `lib/humlaiSql.mjs` → `readSlips` · `readSlipBill` · `readSlipImage` |
+| host-server | `GET /humlai/slipsbetweendate` · `/humlai/slip-bill?id=` · `/humlai/slip-image?id=` |
+| หน้าเว็บ | `/api/humlai-slips` → `components/TransferCheck.jsx` |
+
+* ชื่อผู้โอนกับรูปสลิปเป็นข้อมูลส่วนบุคคล → host-server ขอ header `x-api-key` (กุญแจเดียวกับ `/auth/*`:
+  `AUTH_API_KEY` ไม่ตั้ง = `QCRD_WRITE_KEY`) และ `/api/humlai-slips` ให้เฉพาะคนที่มีสิทธิ์เมนู `transferCheck`
+* เลือกช่วงได้ไม่เกิน 93 วัน · ไม่เกิน 20,000 ใบต่อครั้ง · ใช้วันที่ที่ลูกค้าแนบตามเวลาไทย
+* ขึ้นใช้งาน: `update-api.bat` ที่เครื่องออฟฟิศ (host-server ได้เส้นใหม่) แล้วให้สิทธิ์เมนูในหน้าจัดการผู้ใช้
+
 ## ตั้งค่าครั้งแรก (รันด้วย sa ที่เครื่องออฟฟิศ)
 
 1. ลงทะเบียนสาขา — `outlet_id` 601 · `pos_db_key = 'humlai:UHC'` · `opened_at = 2026-12-01`

@@ -11,6 +11,10 @@
 //    GET /humlai/ctranbetweendate?start=…&end=…[&outlet=]  รายการในบิล (แบบ Ctrans)
 //    GET /humlai/menu-map                                  เมนู HumLai + ผูกกับเมนูเดิมตัวไหนอยู่
 //    GET /humlai/prepwastebetweendate?start=…&end=…[&outlet=]  บันทึกการเตรียม/การทิ้งจากหลังบ้าน (แบบ Ctrans)
+//    GET /humlai/slipsbetweendate?start=…&end=…[&outlet=]   สลิปโอนเงินที่ลูกค้าแนบ (ต้องมี header x-api-key)
+//    GET /humlai/slip-bill?id=…                             บิลของสลิปหนึ่งใบ (ต้องมี x-api-key)
+//    GET /humlai/slip-image?id=…                            รูปสลิป (ต้องมี x-api-key)
+//  สลิปมีชื่อผู้โอน/รูปสลิป → ต้องมีกุญแจ AUTH_API_KEY (ไม่ตั้ง = ใช้ QCRD_WRITE_KEY) ชุดเดียวกับ /auth/*
 //
 //  ตั้งค่าเชื่อมต่อ (ไม่ตั้ง = ใช้ค่าเดียวกับ QC/RD แต่เปลี่ยนฐานเป็น HumLaiPOS):
 //    HUMLAI_DB_SERVER · HUMLAI_DB_NAME (ค่าเริ่มต้น HumLaiPOS) · HUMLAI_DB_USER/PASSWORD
@@ -106,6 +110,45 @@ function mountHumlai(app) {
     sendPos(res, getCore().then(c => c.readPrepWaste(range(req))), 'prepwaste'));
 
   app.get('/humlai/menu-map', (req, res) => send(res, getCore().then(c => c.readMenuMap()), 'menu-map'));
+
+  // ── สลิปโอนเงิน (ACC › ตรวจรายการโอนเงิน) — ข้อมูลส่วนบุคคล ต้องมีกุญแจ ไม่ตั้งกุญแจ = ปิด ──
+  const SLIP_KEY = process.env.AUTH_API_KEY || process.env.QCRD_WRITE_KEY || '';
+  const requireKey = (req, res) => {
+    if (!SLIP_KEY) {
+      res.status(503).json({ status: 'error', message: 'ยังไม่ได้ตั้ง env AUTH_API_KEY (หรือ QCRD_WRITE_KEY) บนเครื่องโฮสต์ — ข้อมูลสลิปถูกปิดไว้' });
+      return false;
+    }
+    if (str(req.get('x-api-key')) !== SLIP_KEY) {
+      res.status(401).json({ status: 'error', message: 'x-api-key ไม่ถูกต้อง' });
+      return false;
+    }
+    return true;
+  };
+  const slipErr = (res, label) => (err) => {
+    console.error(`humlai ${label} error:`, err.message);
+    res.status(err.badRequest || /start และ end|ไม่เกิน/.test(err.message) ? 400 : err.notFound ? 404 : 500).json({ status: 'error', message: err.message });
+  };
+
+  app.get('/humlai/slipsbetweendate', (req, res) => {
+    if (!requireKey(req, res)) return;
+    getCore().then(c => c.readSlips(range(req)))
+      .then(data => res.json({ status: 'success', ...data }))
+      .catch(slipErr(res, 'slips'));
+  });
+
+  app.get('/humlai/slip-bill', (req, res) => {
+    if (!requireKey(req, res)) return;
+    getCore().then(c => c.readSlipBill(str(req.query.id)))
+      .then(data => res.json({ status: 'success', ...data }))
+      .catch(slipErr(res, 'slip-bill'));
+  });
+
+  app.get('/humlai/slip-image', (req, res) => {
+    if (!requireKey(req, res)) return;
+    getCore().then(c => c.readSlipImage(str(req.query.id)))
+      .then(img => { res.set('Content-Type', img.type); res.set('Cache-Control', 'no-store'); res.send(Buffer.from(img.bytes)); })
+      .catch(slipErr(res, 'slip-image'));
+  });
 }
 
 module.exports = { mountHumlai };
