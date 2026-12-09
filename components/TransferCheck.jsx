@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Search, Loader2, AlertCircle, RefreshCw, Download, Copy, Check, X, Receipt, Image as ImageIcon,
-  CheckCircle2, XCircle, AlertTriangle, Clock, Banknote, ChevronLeft, ChevronRight,
+  CheckCircle2, XCircle, AlertTriangle, Clock, Banknote, ChevronLeft, ChevronRight, ArrowLeftRight, ListChecks,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
+import { addSheet } from '../lib/xlsxSheet';
 import { useBranches } from '../lib/useBranches';
 import { normalizeOutletId } from '../lib/branches';
 import { dateLabel } from '../lib/thaiDate';
+import BankRecon from './BankRecon';
 
 /*
  * ACC › ตรวจรายการโอนเงิน — สลิปที่ลูกค้าแนบผ่านหน้าสั่งอาหารของหำไหล (HumLai POS)
@@ -59,30 +61,6 @@ const KIND = {
 const kindOf = (s) => (s.duplicate ? 'duplicate' : s.kind);
 const kindLabel = (s) => KIND[kindOf(s)]?.label || s.kind;
 const byLabel = (by) => (by === 'auto' ? 'อัตโนมัติ' : by || '');
-
-const HEAD_STYLE = {
-  font: { name: 'Tahoma', sz: 11, bold: true, color: { rgb: 'FFFFFF' } },
-  fill: { patternType: 'solid', fgColor: { rgb: 'B45309' } }, // amber-700
-};
-const TOTAL_STYLE = { font: { name: 'Tahoma', sz: 11, bold: true }, fill: { patternType: 'solid', fgColor: { rgb: 'FEF3C7' } } };
-
-/** แถวแรกเป็นหัวตาราง · money = คอลัมน์เงิน (ใส่รูปแบบ #,##0.00) · total = แถวสุดท้ายเป็นแถวรวม */
-function addSheet(wb, name, aoa, cols, { money: moneyCols = [], total = false } = {}) {
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = cols.map(wch => ({ wch }));
-  // ตัวกรองไม่คลุมแถวรวม (เรียงข้อมูลแล้วแถวรวมจะได้ไม่ถูกย้ายไปกลางตาราง)
-  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(aoa.length - (total ? 2 : 1), 0), c: aoa[0].length - 1 } }) };
-  for (let r = 0; r < aoa.length; r++) {
-    for (let c = 0; c < aoa[0].length; c++) {
-      const cell = ws[XLSX.utils.encode_cell({ r, c })];
-      if (!cell) continue;
-      if (r === 0) cell.s = HEAD_STYLE;
-      else if (total && r === aoa.length - 1) cell.s = TOTAL_STYLE;
-      if (r > 0 && moneyCols.includes(c) && typeof cell.v === 'number') cell.z = '#,##0.00';
-    }
-  }
-  XLSX.utils.book_append_sheet(wb, ws, name);
-}
 
 async function getJson(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -245,7 +223,7 @@ function Tile({ label, value, sub, tone = 'slate', Icon }) {
   );
 }
 
-export default function TransferCheck() {
+function SlipList() {
   const { branches } = useBranches({ activeOnly: false });
   const branchOf = useMemo(() => {
     const m = {};
@@ -545,6 +523,33 @@ export default function TransferCheck() {
 
       {billSlip && <BillModal slip={billSlip} branchOf={branchOf} onClose={() => setBillSlip(null)} onImage={setImageId} />}
       {imageId && <ImageModal id={imageId} onClose={() => setImageId(null)} />}
+    </div>
+  );
+}
+
+/* แท็บ: รายการสลิป · กระทบยอดกับธนาคาร — ซ่อนแทนการถอด จะได้ไม่เสียตัวกรอง/ไฟล์ที่เลือกไว้ตอนสลับไปมา */
+export default function TransferCheck() {
+  const { branches } = useBranches({ activeOnly: false });
+  const branchOf = useMemo(() => {
+    const m = {};
+    branches.forEach(b => { if (b.outletId) m[String(normalizeOutletId(b.outletId))] = b; });
+    return (id, fallback) => m[String(normalizeOutletId(id))]?.code || fallback || (id == null ? '—' : `#${id}`);
+  }, [branches]);
+  const [tab, setTab] = useState('slips');
+  const Tab = ({ id, Icon, label }) => (
+    <button onClick={() => setTab(id)}
+      className={`px-4 py-2 text-sm flex items-center gap-1.5 -mb-px border-b-2 ${tab === id ? 'font-bold text-amber-700 border-amber-500' : 'text-slate-500 border-transparent hover:text-slate-700'}`}>
+      <Icon size={14} />{label}
+    </button>
+  );
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-1 border-b border-slate-200 overflow-x-auto">
+        <Tab id="slips" Icon={ListChecks} label="รายการสลิป" />
+        <Tab id="bank" Icon={ArrowLeftRight} label="กระทบยอดกับธนาคาร" />
+      </div>
+      <div className={tab === 'slips' ? '' : 'hidden'}><SlipList /></div>
+      <div className={tab === 'bank' ? '' : 'hidden'}><BankRecon branchOf={branchOf} /></div>
     </div>
   );
 }

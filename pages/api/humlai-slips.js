@@ -4,6 +4,8 @@
 //        → { status:'success', slips:[...], truncated, ready }
 //   GET /api/humlai-slips?bill=<slipId>   → { status:'success', bill:{...}, slips:[...] }  บิลที่สลิปนั้นจ่าย
 //   GET /api/humlai-slips?image=<slipId>  → รูปสลิป (image/*)
+//   GET /api/humlai-slips?bills=1&start=&end=[&outlet=]  → { bills:[...] } บิลทุกใบในช่วงนั้น (ไว้กระทบยอดกับไฟล์ธนาคาร)
+//        ใช้เส้นเดิม /humlai/cpaidbetweendate (ชุดเดียวกับหน้ายอดขาย) — ยอดเงินโอนของบิล = ช่อง qr
 //
 // ข้อมูลอยู่ที่ฐาน HumLaiPOS บนเครื่องออฟฟิศ อ่านผ่าน host-server (/humlai/slipsbetweendate, slip-bill, slip-image)
 //   เบราว์เซอร์ -> /api/humlai-slips -> host API (x-api-key) -> SQL Server
@@ -43,6 +45,25 @@ async function hostJson(pathname, timeoutMs = 55000) {
   if (!j) throw Object.assign(new Error(`host API ตอบกลับไม่ใช่ JSON (HTTP ${r.status})`), { status: 502 });
   if (!r.ok || j.status === 'error') throw Object.assign(new Error(j.message || `HTTP ${r.status}`), { status: r.status < 500 ? r.status : 502 });
   return j;
+}
+
+const STORE_API_BASE = (process.env.STORE_API_BASE || 'https://api.khanoykorshabu.com').replace(/\/+$/, '');
+
+/** บิลของ HumLai (หน้าตาแบบ Cpaid) → เฉพาะช่องที่ใช้กระทบยอด */
+async function readBills(qs) {
+  const timeoutMs = 55000;
+  const r = await fetch(`${STORE_API_BASE}/humlai/cpaidbetweendate?${qs}`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { 'ngrok-skip-browser-warning': 'true' },
+  }).catch((err) => { throw explainHostError(err, { base: STORE_API_BASE, timeoutMs }); });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(body?.error || body?.message || `ดึงบิลไม่ได้ (HTTP ${r.status})`), { status: 502 });
+  return (Array.isArray(body?.data) ? body.data : []).map(b => ({
+    outletID: b.outletID, branchCode: b.branchCode, orderNumber: b.checkID, at: b.date,
+    total: Number(b.billTotal) || 0, transfer: Number(b.qr) || 0, cash: Number(b.cash) || 0,
+    method: b.paidNote || '', staff: b.cashierName || '', tableNo: b.tableID || '',
+  }));
 }
 
 export default async function handler(req, res) {
@@ -87,6 +108,9 @@ export default async function handler(req, res) {
     const qs = new URLSearchParams({ start, end });
     const outlet = one(q.outlet);
     if (outlet) qs.set('outlet', outlet);
+    if (q.bills !== undefined) {
+      return res.status(200).json({ status: 'success', bills: await readBills(qs) });
+    }
     const j = await hostJson(`/humlai/slipsbetweendate?${qs}`);
     return res.status(200).json({ status: 'success', slips: j.slips || [], truncated: !!j.truncated, ready: j.ready !== false });
   } catch (err) {
