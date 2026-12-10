@@ -55,6 +55,14 @@ const PROFILE_FIELDS = [
 ];
 const emptyProfile = () => ({ phone: '', lineId: '', idCard: '', birthday: '', address: '' });
 
+/** ช่องในข้อมูลส่วนตัวที่เก็บอยู่ใน dbo.employee_doc (ไม่ใช่ hr_employee_profile)
+    ใช้ได้ทั้งคนไทยและต่างชาติ — ค่าอยู่ในฟอร์มเอกสารของกล่อง แล้วบันทึกไปกับ docsApi save ใน handleDocSave */
+const DOC_PROFILE_FIELDS = [
+  { key: 'email', label: 'Email / Gmail' },
+  { key: 'ssoNo', label: 'เลขประกันสังคม', mono: true },
+  { key: 'bankAccount', label: 'เลขบัญชีธนาคาร', mono: true },
+];
+
 /** รหัสสาขาในช่องสาขาของพนักงาน — 'SUM, IPR' -> ['sum', 'ipr'] */
 const branchCodesOf = (v) => String(v ?? '').toLowerCase().split(/[,/|;+&\s]+/).filter(Boolean);
 
@@ -389,7 +397,7 @@ export default function EmployeeList() {
   };
 
   /** ส่วนข้อมูลส่วนตัวในกล่องข้อมูลพนักงาน (renderExtra ของ EmployeeDocModal) */
-  const renderProfile = (editing) => {
+  const renderProfile = (editing, docForm) => {
     const emp = docTarget?.employee;
     if (!emp) return null;
     const p = profileOf(emp);
@@ -412,6 +420,16 @@ export default function EmployeeList() {
                 <p className="text-sm font-semibold text-slate-800 break-words">
                   {f.type === 'date' ? (p?.[f.key] ? formatDate(p[f.key]) : '-') : (p?.[f.key] || '-')}
                 </p>
+              )}
+            </div>
+          ))}
+          {docForm && DOC_PROFILE_FIELDS.map(f => (
+            <div key={f.key}>
+              <label className="block text-xs font-semibold text-amber-800 mb-0.5">{f.label}</label>
+              {editing ? (
+                <input value={docForm.form[f.key] || ''} onChange={e => docForm.set(f.key)(e.target.value)} className={`${inputCls}${f.mono ? ' font-mono' : ''}`} />
+              ) : (
+                <p className={`text-sm font-semibold text-slate-800 break-words${f.mono ? ' font-mono' : ''}`}>{docForm.form[f.key] || '-'}</p>
               )}
             </div>
           ))}
@@ -1188,7 +1206,8 @@ export default function EmployeeList() {
           onSave={handleDocSave}
           nameEditable
           initialEditing={!!docTarget.edit}
-          renderExtra={(editing) => <>{renderEmployeeForm(editing)}{renderBranchHistory()}{renderProfile(editing)}</>}
+          renderExtra={(editing, docForm) => <>{renderEmployeeForm(editing)}{renderBranchHistory()}{renderProfile(editing, docForm)}</>}
+          contactInExtra={docTarget.employee ? DOC_PROFILE_FIELDS.map(f => f.key) : []}
           onCancelEdit={() => {
             setProfileDraft(draftFrom(profileOf(docTarget.employee)));
             if (docTarget.employee) setEditEmp(buildEdit(docTarget.employee));

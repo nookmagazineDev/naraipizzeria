@@ -165,14 +165,16 @@ function DocCard({ title, expiryKey, form, children }) {
  * @param {() => Promise<boolean>} [props.onDelete]
  * @param {boolean} [props.canEdit]      false = ดูอย่างเดียว (สาขา) ไม่มีปุ่มแก้ไข/ผูก/ลบ
  * @param {boolean} [props.nameEditable] true = โหมดแก้ไขมีช่องแก้ชื่อ-นามสกุล (ค่าใหม่มากับ form.fullName)
- * @param {(editing: boolean) => import('react').ReactNode} [props.renderExtra]
+ * @param {(editing: boolean, docForm: { form: object, set: (key: string) => (value: string) => void }) => import('react').ReactNode} [props.renderExtra]
  *        ส่วนเพิ่มใต้ชื่อ เช่น ข้อมูลส่วนตัวที่เห็นเฉพาะออฟฟิศ — เจ้าของหน้าเก็บค่าเองแล้วบันทึกใน onSave
+ *        docForm = ฟอร์มเอกสารของกล่องนี้ ให้ renderExtra แสดง/แก้ช่องของ employee_doc ได้ (บันทึกไปกับ form ของ onSave)
+ * @param {string[]} [props.contactInExtra] ช่องใน "ข้อมูลติดต่อ" ที่ renderExtra แสดงแทนแล้ว — ไม่แสดงซ้ำในส่วนต่างชาติ
  * @param {() => void} [props.onCancelEdit] กดยกเลิกโหมดแก้ไข — ให้เจ้าของหน้าคืนค่าของ renderExtra
  * @param {boolean} [props.initialEditing] เปิดกล่องมาในโหมดแก้ไขเลย (เช่น ปุ่ม "แก้ไข" ท้ายแถว)
  */
 export function EmployeeDocModal({
   employee, doc, onSave, onClose, linkCandidates = [], onLink, onDelete,
-  canEdit = true, nameEditable = false, renderExtra, onCancelEdit, initialEditing = false,
+  canEdit = true, nameEditable = false, renderExtra, onCancelEdit, initialEditing = false, contactInExtra = [],
 }) {
   // fullName ของฟอร์ม = ชื่อที่แสดงอยู่ (ชื่อในระบบของพนักงาน ถ้าไม่มีค่อยใช้ชื่อตามเอกสาร)
   const initialForm = () => ({ ...emptyDoc('thai'), ...(doc || {}), fullName: employee?.fullName || doc?.fullName || '' });
@@ -262,7 +264,7 @@ export function EmployeeDocModal({
             </section>
           )}
 
-          {renderExtra?.(editing)}
+          {renderExtra?.(editing, { form, set })}
 
           <section>
             <h4 className="text-xs font-bold text-gray-500 tracking-wide mb-2">สัญชาติ</h4>
@@ -301,9 +303,9 @@ export function EmployeeDocModal({
                 <h4 className="text-xs font-bold text-gray-500 tracking-wide mb-2">ข้อมูลติดต่อ</h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1 bg-gray-50 border border-gray-100 rounded-xl px-4 py-3">
                   {f('phone', 'โทรศัพท์')}
-                  {f('email', 'Email / Gmail')}
-                  {f('ssoNo', 'เลขประกันสังคม', { mono: true })}
-                  {f('bankAccount', 'เลขบัญชีธนาคาร', { mono: true })}
+                  {!contactInExtra.includes('email') && f('email', 'Email / Gmail')}
+                  {!contactInExtra.includes('ssoNo') && f('ssoNo', 'เลขประกันสังคม', { mono: true })}
+                  {!contactInExtra.includes('bankAccount') && f('bankAccount', 'เลขบัญชีธนาคาร', { mono: true })}
                 </div>
               </section>
 
