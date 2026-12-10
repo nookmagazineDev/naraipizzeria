@@ -931,11 +931,6 @@ export default function PlanList() {
                     })}
                   </tbody>
                 </table>
-                {cancelledOrders.some(o => o.info.from === 'sheet') && (
-                  <div className="px-3 py-2 text-[11px] text-violet-700/80 border-t border-violet-100">
-                    ใบที่ไม่มีผู้ยกเลิก/เวลา = ยกเลิกก่อนย้ายมา SQL และ Apps Script ยังเป็นเวอร์ชันเก่า ยอดที่ตัดออกถูกต้องแล้ว
-                  </div>
-                )}
               </div>
             )}
           </div>
