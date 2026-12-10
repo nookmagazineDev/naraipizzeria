@@ -153,7 +153,8 @@ export default function PlanList() {
   /*
    * ใบเบิกที่สาขากดยกเลิก (แอปสาขา → ใบเบิกค้าง → ✕) — ใบสั่งใน POS ไม่ได้ถูกลบ จึงต้องตัดเองที่หน้านี้
    * ตั้งต้น = ไม่นับ แต่ยังให้เห็นว่าตัดอะไรไปบ้าง (แถบม่วง + ตารางใบที่ยกเลิก) ที่มา: lib/planCancelled.js
-   * source: detail = มีผู้ยกเลิก/เวลา · keys = Apps Script ยังเป็นเวอร์ชันเก่า ได้แค่สาขา+เลขที่
+   * ตัวหลักคือตาราง SQL dbo.store_cancelled_doc + ของเก่าจากชีท (ดู pages/api/plan-cancelled.js)
+   * message = warning เช่น อ่าน SQL ไม่ได้ (ยังตัดตามชีทเก่าได้ แต่ใบใหม่อาจหลุด)
    */
   const [cancelled, setCancelled] = useState({ state: 'idle', source: '', list: [], message: '' });
   const [includeCancelled, setIncludeCancelled] = useState(false);
@@ -859,6 +860,13 @@ export default function PlanList() {
             <button onClick={loadCancelled} className="font-semibold underline whitespace-nowrap">ลองใหม่</button>
           </div>
         )}
+        {!loading && !error && cancelled.state === 'done' && cancelled.message && (
+          <div className="mx-4 mt-4 p-3 bg-amber-50 border border-amber-100 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+            <AlertCircle size={15} className="flex-shrink-0" />
+            <span className="flex-1">{cancelled.message}</span>
+            <button onClick={loadCancelled} className="font-semibold underline whitespace-nowrap">ลองใหม่</button>
+          </div>
+        )}
         {!loading && !error && cancelledOrders.length > 0 && (
           <div className="mx-4 mt-4 rounded-xl border border-violet-200 bg-violet-50/70 text-sm">
             <div className="flex flex-wrap items-center gap-3 p-3">
@@ -923,9 +931,9 @@ export default function PlanList() {
                     })}
                   </tbody>
                 </table>
-                {cancelled.source === 'keys' && (
+                {cancelledOrders.some(o => o.info.from === 'sheet') && (
                   <div className="px-3 py-2 text-[11px] text-violet-700/80 border-t border-violet-100">
-                    ยังไม่มีชื่อผู้ยกเลิก/เวลา — ต้องอัปเดตโค้ด Apps Script ของแอปสาขา (action getCancelledOrders) ก่อน ยอดที่ตัดออกถูกต้องแล้ว
+                    ใบที่ไม่มีผู้ยกเลิก/เวลา = ยกเลิกก่อนย้ายมา SQL และ Apps Script ยังเป็นเวอร์ชันเก่า ยอดที่ตัดออกถูกต้องแล้ว
                   </div>
                 )}
               </div>
