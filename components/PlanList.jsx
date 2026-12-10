@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { ClipboardList, Search, Loader2, AlertCircle, Download, X, Building2, Calendar, Info, RefreshCw, Plus, Trash2, Settings, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
+import { ClipboardList, Search, Loader2, AlertCircle, Download, X, Building2, Calendar, Info, RefreshCw, Plus, Trash2, Settings, AlertTriangle, ChevronDown, ChevronUp, Ban } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { isIncludedBranch } from '../lib/excludedBranches';
 import { makePlanMatcher, normItemCode, validateItemCode, STATUS_INACTIVE } from '../lib/planItems';
+import { cancelKey } from '../lib/planCancelled';
 
 /*
  * จัดซื้อ — แพลนสินค้า: ใบสั่งของจริงของแต่ละสาขา ผ่าน /api/plan
@@ -149,10 +150,37 @@ export default function PlanList() {
   // เปลี่ยนวันที่รัว ๆ แล้วคำตอบของช่วงเก่ามาถึงทีหลัง จะทับข้อมูลของช่วงใหม่ — นับรอบกันไว้
   const reqId = useRef(0);
 
+  /*
+   * ใบเบิกที่สาขากดยกเลิก (แอปสาขา → ใบเบิกค้าง → ✕) — ใบสั่งใน POS ไม่ได้ถูกลบ จึงต้องตัดเองที่หน้านี้
+   * ตั้งต้น = ไม่นับ แต่ยังให้เห็นว่าตัดอะไรไปบ้าง (แถบม่วง + ตารางใบที่ยกเลิก) ที่มา: lib/planCancelled.js
+   * source: detail = มีผู้ยกเลิก/เวลา · keys = Apps Script ยังเป็นเวอร์ชันเก่า ได้แค่สาขา+เลขที่
+   */
+  const [cancelled, setCancelled] = useState({ state: 'idle', source: '', list: [], message: '' });
+  const [includeCancelled, setIncludeCancelled] = useState(false);
+  const [cxOpen, setCxOpen] = useState(false);
+  const cxReqId = useRef(0);
+  const loadCancelled = () => {
+    const myId = ++cxReqId.current;
+    setCancelled(c => ({ ...c, state: 'loading', message: '' }));
+    fetch('/api/plan-cancelled')
+      .then(async r => {
+        const text = await r.text();
+        try { return JSON.parse(text); }
+        catch { throw new Error(`เซิร์ฟเวอร์ตอบไม่ใช่ข้อมูล (HTTP ${r.status})`); }
+      })
+      .then(res => {
+        if (myId !== cxReqId.current) return;
+        if (res.status !== 'success') throw new Error(res.message || 'โหลดไม่สำเร็จ');
+        setCancelled({ state: 'done', source: res.source || '', list: res.data || [], message: res.warning || '' });
+      })
+      .catch(err => { if (myId === cxReqId.current) setCancelled({ state: 'error', source: '', list: [], message: err.message }); });
+  };
+
   const load = () => {
     if (!dateFrom || !dateTo) return;
     const myId = ++reqId.current;
     setLoading(true);
+    loadCancelled();
     fetch(`/api/plan?from=${dateFrom}&to=${dateTo}`)
       .then(async r => {
         // เซิร์ฟเวอร์ล่มมักตอบเป็นหน้า HTML ไม่ใช่ JSON — กัน error ดิบ ๆ ที่ผู้ใช้อ่านไม่รู้เรื่อง
@@ -277,8 +305,22 @@ export default function PlanList() {
     return { min, max, minRaw, maxRaw, unreadable, readable: rows.length - unreadable };
   }, [rows]);
 
-  // คัดตามหมวด + ช่วงวันที่สั่ง — ใช้ต่อทั้งสรุป/รายละเอียด/Excel จะได้เป็นชุดเดียวกันหมด
-  const baseRows = useMemo(() => rows.filter(r => {
+  // คีย์ "สาขา-เลขที่" ของใบที่ยกเลิก + รายละเอียด (ผู้ยกเลิก/เวลา) ไว้แสดงในตาราง
+  const cancelledInfo = useMemo(() => {
+    const m = new Map();
+    cancelled.list.forEach(c => { if (!m.has(c.key)) m.set(c.key, c); });
+    return m;
+  }, [cancelled.list]);
+  const isCancelledRow = useMemo(
+    () => r => cancelledInfo.size > 0 && cancelledInfo.has(cancelKey(r.branch, r.orderNo)),
+    [cancelledInfo]);
+  // ตัดใบที่ยกเลิกออก (เว้นแต่ผู้ใช้เปิด "นับใบที่ยกเลิกด้วย") — ใช้กับทุกจุดที่คำนวณยอด
+  const countThis = useMemo(
+    () => r => includeCancelled || !isCancelledRow(r),
+    [includeCancelled, isCancelledRow]);
+
+  // คัดตามหมวด + ช่วงวันที่สั่ง (ยังรวมใบที่ยกเลิก) — ฐานของทั้ง baseRows และรายการใบที่ยกเลิก
+  const scopeRows = useMemo(() => rows.filter(r => {
     if (onlyPlan && !isPlan(r.itemCode)) return false;
     if (!dateFrom && !dateTo) return true;
     const iso = toISO(r.orderDate);
@@ -287,6 +329,46 @@ export default function PlanList() {
     if (dateTo && iso > dateTo) return false;
     return true;
   }), [rows, dateFrom, dateTo, onlyPlan, isPlan]);
+
+  // ชุดที่ใช้คำนวณจริง — ใช้ต่อทั้งสรุป/รายละเอียด/Excel จะได้เป็นชุดเดียวกันหมด
+  const baseRows = useMemo(() => scopeRows.filter(countThis), [scopeRows, countThis]);
+
+  // แถวของใบที่ยกเลิกในช่วง/หมวด/สาขาที่กำลังดู — แสดงเสมอแม้เปิดนับรวม จะได้รู้ว่าใบไหนยกเลิก
+  const cancelledRows = useMemo(
+    () => scopeRows.filter(r => isCancelledRow(r) && (!branchFilter || r.branch === branchFilter)),
+    [scopeRows, isCancelledRow, branchFilter]);
+
+  // ใบที่ยกเลิก จัดกลุ่มเป็นใบ — ตาราง "ใบเบิกที่สาขายกเลิก"
+  const cancelledOrders = useMemo(() => {
+    const g = {};
+    cancelledRows.forEach(r => {
+      const k = cancelKey(r.branch, r.orderNo);
+      const o = g[k] || (g[k] = {
+        key: k, branch: r.branch, orderNo: r.orderNo, orderDate: r.orderDate,
+        deliverDate: r.deliverDate || r.receiveDate || '', items: {}, lines: 0, total: 0,
+        info: cancelledInfo.get(k) || {},
+      });
+      o.lines++;
+      o.total += r.total;
+      const it = o.items[r.itemCode] || (o.items[r.itemCode] = { itemCode: r.itemCode, itemName: r.itemName, unit: r.unit, qty: 0 });
+      it.qty += r.qty;
+    });
+    return Object.values(g)
+      .map(o => ({ ...o, items: Object.values(o.items).sort((a, b) => b.qty - a.qty) }))
+      .sort((a, b) => (b.deliverDate || '').localeCompare(a.deliverDate || '') || a.branch.localeCompare(b.branch));
+  }, [cancelledRows, cancelledInfo]);
+
+  // ยอดที่ตัดออกต่อรายการ + ต่อวันที่ส่ง — ไว้โชว์ "เดิม X · ยกเลิก −Y" และชิปขีดฆ่าในตาราง
+  const cancelledByItem = useMemo(() => {
+    const g = {};
+    cancelledRows.forEach(r => {
+      const x = g[r.itemCode] || (g[r.itemCode] = { qty: 0, byDeliver: {} });
+      x.qty += r.qty;
+      const dd = r.deliverDate || r.receiveDate || '—';
+      x.byDeliver[dd] = (x.byDeliver[dd] || 0) + r.qty;
+    });
+    return g;
+  }, [cancelledRows]);
 
   // สรุปยอดรวมต่อรายการ (itemCode) พร้อมวันที่บันทึกข้อมูลล่าสุดของแต่ละรายการ
   const summary = useMemo(() => {
@@ -332,7 +414,7 @@ export default function PlanList() {
    * นับทั้งใบในช่วงวันที่สั่งที่เลือก + ใบวันที่ส่งเดียวกันที่คีย์นอกช่วง (extraRows) — หมวดตามตัวกรอง แต่ไม่ตามคำค้น
    * เตือนเฉพาะกลุ่มที่มีใบในช่วงที่เลือกอย่างน้อย 1 ใบ จะได้ตรงกับสิ่งที่กำลังดูอยู่
    */
-  const dupAlerts = useMemo(() => {
+  const dupAll = useMemo(() => {
     const groups = {};
     const seen = new Set(rows.map(lineKey));
     const outside = extraRows.filter(r => !seen.has(lineKey(r)) && (!onlyPlan || isPlan(r.itemCode)));
@@ -343,25 +425,40 @@ export default function PlanList() {
       const gk = `${r.branch}|${date}`;
       const g = groups[gk] || (groups[gk] = { branch: r.branch, date, orders: {}, items: {}, hasInRange: false });
       if (inRange) g.hasInRange = true;
-      const o = g.orders[r.orderNo] || (g.orders[r.orderNo] = { orderNo: r.orderNo, orderDate: r.orderDate, recordTime: r.recordTime, _key: sortKey(r), lines: 0, outside: !inRange });
+      const o = g.orders[r.orderNo] || (g.orders[r.orderNo] = {
+        orderNo: r.orderNo, orderDate: r.orderDate, recordTime: r.recordTime, _key: sortKey(r), lines: 0,
+        outside: !inRange, cancelled: !countThis(r),   // cancelled = สาขายกเลิกแล้ว และไม่ได้เปิดนับรวม
+      });
       o.lines++;
       const it = g.items[r.itemCode] || (g.items[r.itemCode] = { itemCode: r.itemCode, itemName: r.itemName, unit: r.unit, perOrder: {} });
       it.perOrder[r.orderNo] = (it.perOrder[r.orderNo] || 0) + r.qty;
     };
-    baseRows.forEach(r => add(r, true));
+    // ใส่ใบที่ยกเลิกด้วย (scopeRows) เพื่อรู้ว่าจุดไหน "เคยซ้ำ แต่สาขายกเลิกใบซ้ำไปแล้ว"
+    scopeRows.forEach(r => add(r, true));
     outside.forEach(r => add(r, false));
-    return Object.values(groups)
-      .filter(g => g.hasInRange && Object.keys(g.orders).length > 1)
-      .map(g => ({
-        branch: g.branch, date: g.date,
-        orders: Object.values(g.orders).sort((a, b) => a._key.localeCompare(b._key)),
+    const active = [], resolved = [];
+    Object.values(groups).forEach(g => {
+      if (!g.hasInRange) return;
+      const orders = Object.values(g.orders).sort((a, b) => a._key.localeCompare(b._key));
+      const live = orders.filter(o => !o.cancelled);
+      if (orders.length < 2) return;
+      const liveNos = new Set(live.map(o => o.orderNo));
+      const a = {
+        branch: g.branch, date: g.date, orders, liveCount: live.length,
         dupItems: Object.values(g.items)
+          .map(it => ({ ...it, perOrder: Object.fromEntries(Object.entries(it.perOrder).filter(([no]) => liveNos.has(no))) }))
           .filter(it => Object.keys(it.perOrder).length > 1)
-          .map(it => ({ ...it, qtys: Object.values(it.perOrder), total: Object.values(it.perOrder).reduce((a, b) => a + b, 0) })),
-        outsideCount: Object.values(g.orders).filter(o => o.outside).length,
-      }))
-      .sort((a, b) => a.date.localeCompare(b.date) || a.branch.localeCompare(b.branch));
-  }, [rows, baseRows, extraRows, branchFilter, onlyPlan, isPlan]);
+          .map(it => ({ ...it, qtys: Object.values(it.perOrder), total: Object.values(it.perOrder).reduce((x, y) => x + y, 0) })),
+        outsideCount: live.filter(o => o.outside).length,
+      };
+      (live.length > 1 ? active : resolved).push(a);
+    });
+    const byDate = (a, b) => a.date.localeCompare(b.date) || a.branch.localeCompare(b.branch);
+    return { active: active.sort(byDate), resolved: resolved.sort(byDate) };
+  }, [rows, scopeRows, extraRows, branchFilter, onlyPlan, isPlan, countThis]);
+  // จุดที่ยังซ้ำจริง (ไม่นับใบที่ยกเลิก) · จุดที่หายไปเพราะสาขายกเลิกใบซ้ำแล้ว
+  const dupAlerts = dupAll.active;
+  const dupResolved = dupAll.resolved;
 
   // รายการ+วันที่ส่ง ที่อยู่ในหลายใบ — ไว้ติดป้ายเตือนบนชิปวันที่ส่งในตารางหลัก
   const dupItemDates = useMemo(() => {
@@ -469,7 +566,7 @@ export default function PlanList() {
       const dAoa = [['วันที่ส่ง', 'วัน', 'สาขา', 'จำนวนใบ', 'เลขที่ใบสั่ง (วันเวลาคีย์)', 'รายการที่อยู่ในหลายใบ']];
       dupAlerts.forEach(a => dAoa.push([
         a.date, dayParts(a.date).dow, a.branch, a.orders.length,
-        a.orders.map(o => `${o.orderNo} (${`${o.orderDate} ${o.recordTime || ''}`.trim()}${o.outside ? ' · นอกช่วง' : ''})`).join(', '),
+        a.orders.map(o => `${o.orderNo} (${`${o.orderDate} ${o.recordTime || ''}`.trim()}${o.outside ? ' · นอกช่วง' : ''}${o.cancelled ? ' · ยกเลิกแล้ว' : ''})`).join(', '),
         a.dupItems.map(it => `${it.itemName || it.itemCode} ${it.qtys.map(fmtNum).join('+')} = ${fmtNum(it.total)} ${it.unit || ''}`.trim()).join(' · ') || '— (คนละรายการ)',
       ]));
       const ws4 = XLSX.utils.aoa_to_sheet(dAoa);
@@ -478,10 +575,27 @@ export default function PlanList() {
       XLSX.utils.book_append_sheet(wb, ws4, 'คีย์ซ้ำ');
     }
 
+    // ใบเบิกที่สาขายกเลิก — ให้รู้ว่ายอดในไฟล์นี้ตัดอะไรออกไป (หรือรวมอะไรไว้ ถ้าเปิดนับรวม)
+    if (cancelledRows.length) {
+      const cAoa = [[includeCancelled ? 'ใบที่ยกเลิก (ไฟล์นี้นับรวมไว้ด้วย)' : 'ใบที่ยกเลิก (ไม่นับในไฟล์นี้)'],
+        ['สาขา', 'เลขที่ใบสั่ง', 'วันที่สั่ง', 'วันที่ส่ง', 'รหัสสินค้า', 'ชื่อสินค้า', 'จำนวน', 'หน่วย', 'มูลค่า', 'ผู้ยกเลิก', 'เวลาที่ยกเลิก']];
+      cancelledOrders.forEach(o => o.items.forEach(it => {
+        const total = cancelledRows
+          .filter(r => r.orderNo === o.orderNo && r.branch === o.branch && r.itemCode === it.itemCode)
+          .reduce((a, r) => a + r.total, 0);
+        cAoa.push([o.branch, o.orderNo, o.orderDate, o.deliverDate, it.itemCode, it.itemName, it.qty, it.unit, total, o.info.recorder || '', o.info.cancelledAt || '']);
+      }));
+      const ws5 = XLSX.utils.aoa_to_sheet(cAoa);
+      ws5['!cols'] = [{ wch: 8 }, { wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 34 }, { wch: 9 }, { wch: 8 }, { wch: 11 }, { wch: 12 }, { wch: 19 }];
+      const t = ws5[XLSX.utils.encode_cell({ r: 0, c: 0 })]; if (t) t.s = CELL_TITLE;
+      for (let c = 0; c < 11; c++) { const cell = ws5[XLSX.utils.encode_cell({ r: 1, c })]; if (cell) cell.s = HEAD_STYLE; }
+      XLSX.utils.book_append_sheet(wb, ws5, 'ใบที่ยกเลิก');
+    }
+
     // ปฏิทินแยกชีทต่อไอเทม — ทำเฉพาะตอนกรองหมวดแพลนไว้
     // (ถ้าเปิด "ทุกหมวด" จะได้ชีทเป็นร้อย ไฟล์เปิดไม่ไหว)
     if (onlyPlan) {
-      const used = new Set(['สรุปรายการ', 'รายละเอียดทั้งหมด', 'ตามวันที่ส่ง', 'คีย์ซ้ำ']);
+      const used = new Set(['สรุปรายการ', 'รายละเอียดทั้งหมด', 'ตามวันที่ส่ง', 'คีย์ซ้ำ', 'ใบที่ยกเลิก']);
       filtered.forEach(item => {
         const src = detailSrc.filter(r => r.itemCode === item.itemCode);
         if (!src.length) return;
@@ -590,6 +704,70 @@ export default function PlanList() {
     return <span>ไม่พบสินค้าที่ตรงกับ “{search.trim()}”</span>;
   };
 
+  /**
+   * ชิปวันที่ส่งของรายการ + ยอดของใบที่ยกเลิกในวันเดียวกัน (cx)
+   * ไม่นับใบที่ยกเลิก: วันที่มีแต่ใบที่ยกเลิกจะไม่อยู่ใน deliveries จึงเติมเป็นชิปขีดฆ่า (onlyCancelled)
+   */
+  const withCancelledDates = x => {
+    const cxMap = cancelledByItem[x.itemCode]?.byDeliver || {};
+    const list = x.deliveries.map(d => ({ ...d, cx: cxMap[d.date] || 0 }));
+    if (!includeCancelled) {
+      const have = new Set(list.map(d => d.date));
+      Object.entries(cxMap).forEach(([date, qty]) => {
+        if (!have.has(date)) list.push({ date, qty: 0, pending: 0, cx: qty, onlyCancelled: true });
+      });
+      list.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    return list;
+  };
+
+  /** หนึ่งจุดคีย์ซ้ำ — resolved = เคยซ้ำ แต่สาขายกเลิกใบซ้ำไปแล้ว (แสดงจาง ๆ ให้รู้) */
+  const renderDupRow = (a, resolved) => {
+    const t = dayParts(a.date);
+    return (
+      <div key={`${resolved ? 'x' : 'd'}|${a.branch}|${a.date}`}
+        className={`px-3 py-2.5 flex flex-wrap items-start gap-x-4 gap-y-1.5 ${resolved ? 'bg-slate-50/80 opacity-80' : ''}`}>
+        <div className="flex items-center gap-2 min-w-[190px]">
+          <span className={`px-2 py-0.5 rounded-md bg-white border text-xs font-bold ${resolved ? 'border-slate-300 text-slate-500' : 'border-rose-200 text-rose-700'}`}>{a.branch}</span>
+          <span className="font-mono text-xs text-slate-700">ส่ง {t.dow} {t.day}/{t.month}/{a.date.slice(0, 4)}</span>
+          <span className={`px-1.5 py-0.5 rounded-full text-white text-[11px] font-bold ${resolved ? 'bg-slate-400' : 'bg-rose-600'}`}>{a.liveCount} ใบ</span>
+        </div>
+        <div className="flex flex-wrap gap-1.5 flex-1 min-w-[240px]">
+          {a.orders.map(o => (
+            <span key={o.orderNo}
+              title={o.cancelled ? 'สาขายกเลิกใบนี้แล้ว — ไม่นับ' : undefined}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-mono whitespace-nowrap ${o.cancelled
+                ? 'bg-violet-50 border-violet-200 text-violet-500'
+                : `bg-white text-slate-600 ${o.outside ? 'border-violet-300 border-dashed' : 'border-slate-200'}`}`}>
+              <span className={`font-bold ${o.cancelled ? 'line-through text-violet-600' : 'text-slate-800'}`}>#{o.orderNo}</span>
+              <span className={o.cancelled ? 'line-through' : 'text-slate-400'}>คีย์ {o.orderDate} {o.recordTime}</span>
+              {o.cancelled && <span className="px-1 rounded bg-violet-600 text-white font-sans font-semibold">ยกเลิกแล้ว</span>}
+              {!o.cancelled && o.outside && <span className="px-1 rounded bg-violet-100 text-violet-700 font-sans font-semibold" title="ใบนี้คีย์นอกช่วงวันที่สั่งที่เลือก แต่ส่งวันเดียวกัน">นอกช่วง</span>}
+            </span>
+          ))}
+        </div>
+        <div className="w-full pl-0.5 text-xs">
+          {resolved ? (
+            <span className="text-emerald-700">✔ สาขายกเลิกใบที่ซ้ำแล้ว — เหลือใบเดียว ไม่ซ้ำแล้ว</span>
+          ) : a.dupItems.length ? (
+            <span className="text-rose-700">
+              <span className="font-semibold">รายการซ้ำ: </span>
+              {a.dupItems.map((it, i) => (
+                <span key={it.itemCode}>
+                  {i > 0 && <span className="text-rose-300"> · </span>}
+                  {it.itemName || it.itemCode}{' '}
+                  <span className="font-mono font-bold">{it.qtys.map(fmtNum).join(' + ')} = {fmtNum(it.total)}</span> {it.unit}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className="text-slate-500">คนละรายการกัน (ไม่มีสินค้าซ้ำระหว่างใบ) — น่าจะเป็นการสั่งเพิ่ม</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="w-full space-y-5">
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
@@ -673,14 +851,101 @@ export default function PlanList() {
           </div>
         )}
 
-        {/* แจ้งเตือนคีย์ซ้ำ: สาขาเดียวกัน วันที่ส่งเดียวกัน มีใบสั่งมากกว่า 1 ใบ */}
-        {!loading && !error && dupAlerts.length > 0 && (
+        {/* ใบเบิกที่สาขายกเลิก — ตัดออกจากยอดแล้ว แต่ยังให้เห็นว่าตัดอะไรไป */}
+        {!loading && !error && cancelled.state === 'error' && (
+          <div className="mx-4 mt-4 p-3 bg-amber-50 border border-amber-100 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+            <AlertCircle size={15} className="flex-shrink-0" />
+            <span className="flex-1">อ่านรายการใบเบิกที่สาขายกเลิกไม่ได้ ({cancelled.message}) — ยอดตอนนี้<b>ยังรวมใบที่ยกเลิกอยู่</b></span>
+            <button onClick={loadCancelled} className="font-semibold underline whitespace-nowrap">ลองใหม่</button>
+          </div>
+        )}
+        {!loading && !error && cancelledOrders.length > 0 && (
+          <div className="mx-4 mt-4 rounded-xl border border-violet-200 bg-violet-50/70 text-sm">
+            <div className="flex flex-wrap items-center gap-3 p-3">
+              <div className="p-1.5 rounded-lg bg-violet-600 text-white flex-shrink-0"><Ban size={16} /></div>
+              <div className="flex-1 min-w-[260px]">
+                <div className="font-bold text-violet-800">
+                  {includeCancelled
+                    ? <>กำลังนับรวมใบเบิกที่สาขายกเลิก {cancelledOrders.length} ใบ</>
+                    : <>ไม่นับใบเบิกที่สาขายกเลิก {cancelledOrders.length} ใบ</>}
+                </div>
+                <div className="text-xs text-violet-700/90 mt-0.5">
+                  {includeCancelled ? 'ยอดในตารางรวมใบที่ยกเลิกไว้ด้วย' : 'ตัดออกจากยอดแล้ว'}{' '}
+                  {fmtNum(cancelledRows.length)} บรรทัด · {fmtNum(Object.keys(cancelledByItem).length)} รายการ{onlyPlan ? 'ในหมวดแพลน' : ''}
+                  {' '}· สาขากดยกเลิกจากหน้าใบเบิกค้าง (ใบสั่งใน POS ยังอยู่)
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-violet-800 cursor-pointer select-none">
+                <input type="checkbox" checked={includeCancelled} onChange={e => setIncludeCancelled(e.target.checked)}
+                  className="w-4 h-4 accent-violet-600" />
+                นับใบที่ยกเลิกด้วย
+              </label>
+              <button onClick={() => setCxOpen(o => !o)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 hover:text-violet-900 border border-violet-200 bg-white rounded-lg px-2.5 py-1.5">
+                {cxOpen ? <><ChevronUp size={14} /> ซ่อนรายการ</> : <><ChevronDown size={14} /> ดูใบที่ยกเลิก</>}
+              </button>
+            </div>
+            {cxOpen && (
+              <div className="border-t border-violet-100 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-violet-100/60 text-violet-800">
+                    <tr className="font-semibold">
+                      <th className="px-3 py-2 text-left">สาขา</th>
+                      <th className="px-3 py-2 text-left">เลขที่ใบ</th>
+                      <th className="px-3 py-2 text-left">วันที่สั่ง</th>
+                      <th className="px-3 py-2 text-left">วันที่ส่ง</th>
+                      <th className="px-3 py-2 text-left">สินค้า{onlyPlan ? 'หมวดแพลน' : ''}ในใบ</th>
+                      <th className="px-3 py-2 text-left">ผู้ยกเลิก</th>
+                      <th className="px-3 py-2 text-left">เวลาที่ยกเลิก</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-violet-100 bg-white/60">
+                    {cancelledOrders.map(o => {
+                      const t = o.deliverDate ? dayParts(o.deliverDate) : null;
+                      return (
+                        <tr key={o.key}>
+                          <td className="px-3 py-2 font-bold text-slate-800">{o.branch}</td>
+                          <td className="px-3 py-2 font-mono text-violet-700">#{o.orderNo}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{o.orderDate}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{t ? `${t.dow} ${t.day}/${t.month}/${o.deliverDate.slice(0, 4)}` : '—'}</td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {o.items.map((it, i) => (
+                              <span key={it.itemCode}>
+                                {i > 0 && <span className="text-slate-300"> · </span>}
+                                {it.itemName || it.itemCode} <span className="font-mono font-bold">{fmtNum(it.qty)}</span> {it.unit}
+                              </span>
+                            ))}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{o.info.recorder || '—'}</td>
+                          <td className="px-3 py-2 font-mono text-slate-600 whitespace-nowrap">{o.info.cancelledAt || '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {cancelled.source === 'keys' && (
+                  <div className="px-3 py-2 text-[11px] text-violet-700/80 border-t border-violet-100">
+                    ยังไม่มีชื่อผู้ยกเลิก/เวลา — ต้องอัปเดตโค้ด Apps Script ของแอปสาขา (action getCancelledOrders) ก่อน ยอดที่ตัดออกถูกต้องแล้ว
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* แจ้งเตือนคีย์ซ้ำ: สาขาเดียวกัน วันที่ส่งเดียวกัน มีใบสั่งมากกว่า 1 ใบ (ไม่นับใบที่ยกเลิก) */}
+        {!loading && !error && (dupAlerts.length > 0 || dupResolved.length > 0) && (
           <div className="m-4 rounded-xl border border-rose-200 bg-rose-50/70 text-sm">
             <div className="flex items-start gap-2 p-3">
               <AlertTriangle size={18} className="flex-shrink-0 mt-0.5 text-rose-600" />
               <div className="flex-1">
                 <div className="font-bold text-rose-700">
-                  พบการคีย์ใบสั่งมากกว่า 1 รอบ ในวันที่ส่งเดียวกัน — {dupAlerts.length} จุด
+                  {dupAlerts.length > 0
+                    ? <>พบการคีย์ใบสั่งมากกว่า 1 รอบ ในวันที่ส่งเดียวกัน — {dupAlerts.length} จุด</>
+                    : <>ไม่มีการคีย์ซ้ำที่ค้างอยู่แล้ว</>}
+                  {dupResolved.length > 0 && (
+                    <span className="ml-1.5 font-normal text-violet-700">(ไม่นับ {dupResolved.length} จุดที่สาขายกเลิกใบซ้ำไปแล้ว)</span>
+                  )}
                 </div>
                 <div className="text-xs text-rose-600/80 mt-0.5">
                   ปกติแต่ละสาขาควรมีใบเดียวต่อวันที่ส่ง ตรวจว่าตั้งใจสั่งเพิ่มหรือกดส่งซ้ำ (นับรวมใบวันที่ส่งเดียวกันที่คีย์นอกช่วงวันที่สั่งด้วย)
@@ -690,48 +955,13 @@ export default function PlanList() {
               </div>
             </div>
             <div className="border-t border-rose-100 divide-y divide-rose-100">
-              {(dupOpen ? dupAlerts : dupAlerts.slice(0, DUP_PREVIEW)).map(a => {
-                const t = dayParts(a.date);
-                return (
-                  <div key={`${a.branch}|${a.date}`} className="px-3 py-2.5 flex flex-wrap items-start gap-x-4 gap-y-1.5">
-                    <div className="flex items-center gap-2 min-w-[190px]">
-                      <span className="px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-700 text-xs font-bold">{a.branch}</span>
-                      <span className="font-mono text-xs text-slate-700">ส่ง {t.dow} {t.day}/{t.month}/{a.date.slice(0, 4)}</span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-bold">{a.orders.length} ใบ</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 flex-1 min-w-[240px]">
-                      {a.orders.map(o => (
-                        <span key={o.orderNo} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white border ${o.outside ? 'border-violet-300 border-dashed' : 'border-slate-200'} text-[11px] font-mono text-slate-600 whitespace-nowrap`}>
-                          <span className="font-bold text-slate-800">#{o.orderNo}</span>
-                          <span className="text-slate-400">คีย์ {o.orderDate} {o.recordTime}</span>
-                          {o.outside && <span className="px-1 rounded bg-violet-100 text-violet-700 font-sans font-semibold" title="ใบนี้คีย์นอกช่วงวันที่สั่งที่เลือก แต่ส่งวันเดียวกัน">นอกช่วง</span>}
-                        </span>
-                      ))}
-                    </div>
-                    <div className="w-full pl-0.5 text-xs">
-                      {a.dupItems.length ? (
-                        <span className="text-rose-700">
-                          <span className="font-semibold">รายการซ้ำ: </span>
-                          {a.dupItems.map((it, i) => (
-                            <span key={it.itemCode}>
-                              {i > 0 && <span className="text-rose-300"> · </span>}
-                              {it.itemName || it.itemCode}{' '}
-                              <span className="font-mono font-bold">{it.qtys.map(fmtNum).join(' + ')} = {fmtNum(it.total)}</span> {it.unit}
-                            </span>
-                          ))}
-                        </span>
-                      ) : (
-                        <span className="text-slate-500">คนละรายการกัน (ไม่มีสินค้าซ้ำระหว่างใบ) — น่าจะเป็นการสั่งเพิ่ม</span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {(dupOpen ? dupAlerts : dupAlerts.slice(0, DUP_PREVIEW)).map(a => renderDupRow(a, false))}
+              {(dupOpen || dupAlerts.length === 0) && dupResolved.map(a => renderDupRow(a, true))}
             </div>
-            {dupAlerts.length > DUP_PREVIEW && (
+            {(dupAlerts.length > DUP_PREVIEW || (dupResolved.length > 0 && dupAlerts.length > 0)) && (
               <button onClick={() => setDupOpen(o => !o)}
                 className="w-full border-t border-rose-100 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100/60 rounded-b-xl inline-flex items-center justify-center gap-1">
-                {dupOpen ? <><ChevronUp size={14} /> ย่อ</> : <><ChevronDown size={14} /> ดูทั้งหมด {dupAlerts.length} จุด</>}
+                {dupOpen ? <><ChevronUp size={14} /> ย่อ</> : <><ChevronDown size={14} /> ดูทั้งหมด {dupAlerts.length} จุด{dupResolved.length ? ` (+ ${dupResolved.length} จุดที่ยกเลิกแล้ว)` : ''}</>}
               </button>
             )}
           </div>
@@ -766,7 +996,16 @@ export default function PlanList() {
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-500 whitespace-nowrap">{x.itemCode}</td>
                   <td className="px-4 py-2.5 text-slate-800 font-medium">{x.itemName}</td>
                   <td className="px-3 py-2.5 text-center text-slate-500 whitespace-nowrap">{x.unit || '—'}</td>
-                  <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-800">{fmtNum(x.qty)}</td>
+                  <td className="px-4 py-2.5 text-right font-mono font-bold text-slate-800">
+                    {fmtNum(x.qty)}
+                    {cancelledByItem[x.itemCode] && (
+                      <span className="block text-[10px] font-normal text-violet-600 whitespace-nowrap font-sans">
+                        {includeCancelled
+                          ? `รวมใบยกเลิก ${fmtNum(cancelledByItem[x.itemCode].qty)}`
+                          : `เดิม ${fmtNum(x.qty + cancelledByItem[x.itemCode].qty)} · ยกเลิก −${fmtNum(cancelledByItem[x.itemCode].qty)}`}
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-2.5 text-right font-mono text-cyan-700">{fmtMoney(x.total)}</td>
                   <td className="px-3 py-2.5 text-center">
                     <span className="inline-block px-2 py-0.5 bg-cyan-50 text-cyan-700 rounded-full text-xs font-semibold">{x.branchCount}</span>
@@ -776,20 +1015,32 @@ export default function PlanList() {
                   <td className="px-4 py-2.5">
                     {x.deliveries.length ? (
                       <div className="flex flex-wrap gap-1">
-                        {x.deliveries.map(d => {
+                        {withCancelledDates(x).map(d => {
                           const t = d.date === '—' ? null : dayParts(d.date);
                           const dup = dupItemDates.has(`${x.itemCode}|${d.date}`);
+                          // วันนี้มีใบที่สาขายกเลิก: ไม่นับ = ขีดฆ่ายอดเดิมไว้ข้าง ๆ · ทั้งวันยกเลิกหมด = ขีดฆ่าทั้งชิป
+                          if (d.onlyCancelled) return (
+                            <span key={d.date} title={`สาขายกเลิกทั้งหมดของวันนี้ (${fmtNum(d.cx)}) — ไม่นับ`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono whitespace-nowrap border bg-violet-50 border-violet-200 text-violet-400 line-through">
+                              <span>{t ? `${t.dow} ${t.day}/${t.month}` : 'ไม่ระบุ'}</span>
+                              <span className="font-bold">{fmtNum(d.cx)}</span>
+                            </span>
+                          );
                           return (
                             <span key={d.date}
-                              title={(dup ? 'คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้ · ' : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')}
+                              title={(dup ? 'คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้ · ' : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')
+                                + (d.cx ? (includeCancelled ? ` · รวมใบที่ยกเลิก ${fmtNum(d.cx)}` : ` · ตัดใบที่ยกเลิกออก ${fmtNum(d.cx)} (เดิม ${fmtNum(d.qty + d.cx)})`) : '')}
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono whitespace-nowrap border ${dup
                                 ? 'bg-rose-50 border-rose-300 text-rose-700 ring-1 ring-rose-200'
+                                : d.cx
+                                ? 'bg-violet-50 border-violet-300 text-violet-800'
                                 : d.pending
                                 ? 'bg-amber-50 border-amber-100 text-amber-800'
                                 : 'bg-emerald-50 border-emerald-100 text-emerald-800'}`}>
                               {dup && <AlertTriangle size={11} className="text-rose-600" />}
                               <span>{t ? `${t.dow} ${t.day}/${t.month}` : 'ไม่ระบุ'}</span>
                               <span className="font-bold">{fmtNum(d.qty)}</span>
+                              {d.cx > 0 && !includeCancelled && <span className="line-through text-violet-500">{fmtNum(d.qty + d.cx)}</span>}
                             </span>
                           );
                         })}
