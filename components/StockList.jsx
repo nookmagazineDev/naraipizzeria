@@ -285,6 +285,9 @@ export default function StockList() {
     setSelectedBranch(branch);
     setItems([]);
     setSearchTerm('');
+    // หมวดจัดเก็บที่เลือกไว้เป็นของสาขาเดิม — สาขาใหม่ไม่มีหมวดนั้น (เช่น UHC ยังไม่ได้ตั้งหมวดเลย)
+    // ไม่ล้าง = ตารางขึ้น "ไม่พบรายการสินค้า" ทั้งที่โหลดสินค้ามาครบ
+    setFilterCategory('');
     if (branch) loadData(branch);
   };
 
