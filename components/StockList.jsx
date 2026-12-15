@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiCall, apiRead } from '../lib/stockApi';
 import { isIncludedBranch } from '../lib/excludedBranches';
+import { STATUS_INACTIVE } from '../lib/branches';
 import { Loader2, Save, Search, AlertCircle, PackageSearch, Eye, FileText, ClipboardList } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -94,7 +95,24 @@ export default function StockList() {
     if (isAll) {
       // ตอนเปิดหน้า โหลดแค่รายชื่อสาขาสำหรับ dropdown — ข้อมูลที่เหลือรอเลือกสาขาก่อน
       // ตัดสาขาที่ไม่นับรวม (lib/excludedBranches.js) ออกจาก dropdown
-      apiRead('getBranches').then(res => setBranches((res.data || []).filter(b => isIncludedBranch(b.name)))).catch(() => {});
+      // + สาขา HumLaiPOS (เช่น UHC) จากทะเบียนสาขา — ไม่มีในชีทสาขาของสต๊อก เพราะนับที่หลังบ้าน HumLai
+      //   ยอดนับของสาขานี้ lib/stockCountSql.mjs อ่านจาก HumLaiPOS ให้ (ดู lib/humlaiStockSql.mjs)
+      Promise.all([
+        apiRead('getBranches').then(res => res.data || []).catch(() => []),
+        fetch('/api/branches').then(r => r.json()).then(res => res.data || []).catch(() => []),
+      ]).then(([sheetBranches, registry]) => {
+        const list = sheetBranches.filter(b => isIncludedBranch(b.name));
+        const seen = new Set(list.map(b => String(b.name).toLowerCase()));
+        registry
+          .filter(r => /^humlai:/i.test(String(r.posDbKey || '')) && r.status !== STATUS_INACTIVE)
+          .forEach(r => {
+            const name = String(r.code || '').toLowerCase();
+            if (!name || seen.has(name) || !isIncludedBranch(name)) return;
+            seen.add(name);
+            list.push({ name, outletId: r.outletId ?? '' });
+          });
+        setBranches(list);
+      });
     } else {
       loadData(user?.branch);
     }

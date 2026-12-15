@@ -57,6 +57,8 @@ endpoint `/sheets/stock-items` กับ `/sheets/stock-total` เพิ่ง�
 ตัวอ่านอยู่ที่ `lib/humlaiStockSql.mjs` (ใช้ร่วมกันสองหน้า จะได้คิดเหมือนกันเสมอ):
 
 - STOCK › ดูยอดรวมทุกสาขา (`lib/stockCountSql.mjs` → `getStockTotal`) — ยอดนับล่าสุด
+- STOCK › นับสต๊อกและขอเบิก (`lib/stockCountSql.mjs` → `getStockItems`) — ประวัติการนับทั้งหมดของสาขา
+  dropdown สาขาเติมสาขาที่ `pos_db_key` ขึ้นต้น `humlai:` จากทะเบียนสาขา (`/api/branches`) เพราะไม่มีในชีทสาขาของสต๊อก
 - ACC › ต้นทุนใบเบิกสาขา (`lib/foodCostSql.mjs`) — ยอดนับล่าสุดของเดือนก่อน = ยอดยกมา, ของเดือนนี้ = ยอดคงเหลือ
   ตีราคาด้วย `stock_item.price` เหมือนสาขาอื่น · สาขา HumLai ไม่มียอดปิดรอบ (`stock_month_end`) จึงใช้ยอดนับเสมอ
 
