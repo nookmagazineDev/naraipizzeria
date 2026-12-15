@@ -47,3 +47,18 @@ endpoint `/sheets/stock-items` กับ `/sheets/stock-total` เพิ่ง�
 | `STOCK_SOURCE` | `sql` | ตั้งเป็น `sheet` เพื่อกลับไปอ่านชีทผ่าน Apps Script ชั่วคราว (ยอดจะเป็นของเก่า) และปลดล็อกฝั่งเขียนกลับมา |
 
 คำตอบของ `/api/stock-read` มี `source: 'sql' | 'sheet'` ติดมาด้วยเสมอ เอาไว้เช็กว่ารอบนั้นอ่านจากไหน
+
+## สาขาที่ใช้ HumLaiPOS (เช่น UHC)
+
+สาขา HumLai ไม่ได้นับสต๊อกที่หน้าสาขา (Narai-branch) แต่นับที่หลังบ้าน HumLaiPOS
+(หลังบ้าน › สต๊อก › นับสต๊อกและขอเบิก แบบเชื่อมระบบเบิกของ) ยอดนับลง `HumLaiPOS.dbo.StockCounts`
+โดย `IngId = 'ORD:' + รหัสสินค้า` (รหัสเดียวกับ `InventoryNarai.dbo.stock_item.item_code`) ไม่ใช่ `dbo.stock_count`
+
+`getStockTotal` (lib/stockCountSql.mjs → `readHumlaiCounts`) จึงอ่านยอดนับล่าสุดจาก HumLaiPOS มารวมด้วย:
+
+- ผูกสาขาด้วย `hr_branch.pos_db_key = 'humlai:<BranchId>'` + alias ใน Settings `branch_aliases` ของ HumLai
+- นับเฉพาะ IngId ที่ขึ้นต้น `ORD:` (ยอดนับแบบวัตถุดิบ BOM ของ POS ไม่มีรหัสกลางให้จับคู่)
+- สินค้าที่ไม่อยู่ใน `stock_item_total` เติมท้ายรายการจาก `stock_item`
+- อ่าน HumLaiPOS ไม่ได้ (ไม่มีฐาน/ไม่มีสิทธิ์) = สาขาอื่นยังขึ้นตามปกติ แค่ไม่มียอดของสาขา HumLai (log ที่ host-server)
+
+login ที่ host-server ใช้อ่าน InventoryNarai ต้องอ่าน `HumLaiPOS.dbo.StockCounts` / `dbo.Settings` ได้ด้วย

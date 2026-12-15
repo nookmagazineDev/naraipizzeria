@@ -45,6 +45,18 @@ export default function StockTotalList() {
   const [selectedBranchDetails, setSelectedBranchDetails] = useState(null);
   const [exportBranch, setExportBranch] = useState('all'); // 'all' = ทุกสาขา หรือชื่อสาขาเดียว
 
+  // สาขาสำหรับ dropdown/คอลัมน์ Excel = รายชื่อจากชีทสาขา + สาขาที่มียอดนับจริง
+  // (สาขา HumLaiPOS เช่น UHC นับสต๊อกที่หลังบ้าน HumLai และไม่มีชื่อในชีทสาขา — ไม่เติมให้ = ไม่มีคอลัมน์ใน Excel)
+  const exportBranches = useMemo(() => {
+    const seen = new Set(branches.map(b => String(b.name).toLowerCase()));
+    const extra = new Set();
+    items.forEach(it => (it.branchDetails || []).forEach(bd => {
+      const n = String(bd.branch || '').toLowerCase();
+      if (n && !seen.has(n)) extra.add(n);
+    }));
+    return [...branches, ...[...extra].sort().map(name => ({ name }))];
+  }, [branches, items]);
+
   useEffect(() => {
     // Set default dates to today
     const today = new Date();
@@ -165,7 +177,7 @@ export default function StockTotalList() {
     const wb = XLSX.utils.book_new();
 
     if (exportBranch === 'all') {
-      const bNames = branches.map(b => String(b.name));
+      const bNames = exportBranches.map(b => String(b.name));
       const h1 = ['รหัส', 'ชื่อสินค้า', 'หน่วย'];
       const h2 = ['', '', ''];
       bNames.forEach(bn => { h1.push(bn.toUpperCase(), ''); h2.push('จำนวน', 'วันที่ลงข้อมูล'); });
@@ -324,7 +336,7 @@ export default function StockTotalList() {
             onChange={(e) => setExportBranch(e.target.value)}
             className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500 text-gray-700">
             <option value="all">ทุกสาขา</option>
-            {branches.map(b => (
+            {exportBranches.map(b => (
               <option key={b.name} value={b.name}>{String(b.name).toUpperCase()}</option>
             ))}
           </select>
