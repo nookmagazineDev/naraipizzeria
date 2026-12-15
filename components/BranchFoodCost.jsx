@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Loader2, AlertCircle, Download, X, ChevronRight, Info, Coins,
+  Loader2, AlertCircle, Download, X, ChevronRight, ChevronLeft, Info, Coins, FileText,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { FOOD_COST_CATS, foodCostCatOf } from '../lib/foodCostCats';
@@ -15,7 +15,7 @@ import { exportTableXlsx } from '../lib/exportTable';
  *
  *   /api/food-cost         ยอดรวมต่อสาขา (แยกหมวด) + สต๊อก/Supplier — ทั้งหน้า
  *   /api/food-cost?branch= แนบรายการสต๊อก/Supplier ของสาขาที่กดดู
- *   /api/withdrawals       ใบเบิกทีละบรรทัดของสาขาที่กดดู (รายการในหมวด → ประวัติเบิก)
+ *   /api/withdrawals       ใบเบิกทีละใบของสาขาที่กดดู (ใบเบิกรายใบ / รายการในหมวด → ประวัติเบิก)
  *   lib/laborSales.js      ยอดขายก่อน VAT ต่อสาขา (ไว้คิด % ของยอดขาย) — ดึงต่อท้ายเพราะช้ากว่า
  */
 
@@ -61,17 +61,29 @@ const Kpi = ({ label, value, sub, tone = 'text-rose-600' }) => (
 );
 
 /** Modal ตารางทั่วไป (รายการในหมวด / ประวัติเบิก / สต๊อก / Supplier) */
-function TableModal({ title, subtitle, cols, rows, onRow, foot, onClose }) {
+function TableModal({ title, subtitle, cols, rows, onRow, foot, extraExport, onBack, onClose }) {
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60" onClick={onClose}>
       <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-3 bg-slate-800 text-white flex items-center justify-between">
-          <div className="min-w-0">
-            <h3 className="font-bold truncate">{title}</h3>
-            {subtitle && <p className="text-xs text-slate-300">{subtitle}</p>}
+          <div className="min-w-0 flex items-center gap-2">
+            {onBack && (
+              <button onClick={onBack} className="p-1 rounded hover:bg-slate-700 shrink-0" title="ย้อนกลับ"><ChevronLeft size={18} /></button>
+            )}
+            <div className="min-w-0">
+              <h3 className="font-bold truncate">{title}</h3>
+              {subtitle && <p className="text-xs text-slate-300">{subtitle}</p>}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            {extraExport && rows.length > 0 && (
+              <button onClick={extraExport.onClick}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-400 text-emerald-300 text-xs font-semibold hover:bg-emerald-500/20"
+                title={extraExport.title || ''}>
+                <Download size={14} /> {extraExport.label}
+              </button>
+            )}
             {rows.length > 0 && (
               <button
                 onClick={() => exportTableXlsx({ title, subtitle, cols: cols.map((c) => ({ ...c, right: !c.left })), rows, foot })}
@@ -96,7 +108,7 @@ function TableModal({ title, subtitle, cols, rows, onRow, foot, onClose }) {
                   <tr key={i} onClick={onRow ? () => onRow(r) : undefined}
                     className={onRow ? 'cursor-pointer hover:bg-amber-50' : ''}>
                     {cols.map((c) => (
-                      <td key={c.label} className={`${TD} ${c.left ? '!text-left !font-sans' : ''} ${c.cls || ''}`}>{c.render(r)}</td>
+                      <td key={c.label} className={`${TD} ${c.left ? '!text-left !font-sans' : ''} ${c.cls || ''}`}>{c.cell ? c.cell(r) : c.render(r)}</td>
                     ))}
                   </tr>
                 ))}
@@ -113,6 +125,15 @@ function TableModal({ title, subtitle, cols, rows, onRow, foot, onClose }) {
     </div>
   );
 }
+
+/** เลขที่ใบเบิกแบบกดได้ (ไม่มี onClick = ให้แถวเป็นตัวกดแทน) */
+const DocLink = ({ label, onClick }) => (
+  <button type="button"
+    onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined}
+    className="text-blue-600 hover:underline font-mono">
+    {label}
+  </button>
+);
 
 /** แถวหนึ่งในตาราง Cost ของรายละเอียดสาขา */
 const CostRow = ({ label, value, pct, onClick, bold, tone = 'text-rose-600', indent }) => (
@@ -140,7 +161,10 @@ export default function BranchFoodCost() {
   const [detail, setDetail] = useState(null);    // { code, lines, stock }
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
-  const [modal, setModal] = useState(null);
+  // modal ซ้อนกันได้ (รายการในหมวด → ประวัติเบิก → ใบเบิก) ปุ่ม ← ย้อนกลับไปชั้นก่อน
+  const [modals, setModals] = useState([]);
+  const setModal = (m) => setModals((st) => [...st, m]);
+  const modal = modals[modals.length - 1] || null;
 
   const load = useCallback(async (from, to) => {
     if (!from || !to) return;
@@ -217,11 +241,19 @@ export default function BranchFoodCost() {
           lines.push({
             itemCode: String(it.itemCode || ''), itemName: it.itemName || '-', qty: Number(it.qty) || 0,
             unit: it.unit || '', unitPrice: Number(it.unitPrice) || 0, amount: Number(it.amount) || 0,
-            docDate: doc.docDate || '', invNo: doc.invNo || doc.docNo || '', cat: foodCostCatOf(it.itemCode),
+            docDate: doc.docDate || '', invNo: doc.invNo || doc.docNo || '', docKey: doc.invNo || `DOC-${doc.docNo}`,
+            cat: foodCostCatOf(it.itemCode),
           });
         }
       }
-      setDetail({ code: b.code, lines, stock: s.status === 'success' ? s.detail : null });
+      // ใบเบิกรายใบ — มูลค่าต่อใบรวมจากบรรทัดที่ปัดสองตำแหน่งแล้ว (เกณฑ์เดียวกับยอดรวมของสาขา)
+      const docs = (w.data || []).map((doc) => ({
+        invNo: doc.invNo || '', docNo: doc.docNo, docLabel: doc.invNo || `DOC-${doc.docNo}`,
+        docDate: doc.docDate || '', docType: doc.docType || '',
+        items: (doc.items || []).map((it) => ({ ...it, itemCode: String(it.itemCode || ''), cat: foodCostCatOf(it.itemCode) })),
+        amount: Math.round((doc.items || []).reduce((t, it) => t + (Number(it.amount) || 0), 0) * 100) / 100,
+      }));
+      setDetail({ code: b.code, lines, docs, stock: s.status === 'success' ? s.detail : null });
     } catch (e) {
       setDetailError(e.message);
     } finally {
@@ -251,7 +283,10 @@ export default function BranchFoodCost() {
     rows: it.lines.slice().sort((a, b) => String(a.docDate).localeCompare(String(b.docDate))),
     cols: [
       { label: 'วันที่เบิก', left: true, render: (r) => r.docDate },
-      { label: 'เลขที่ใบเบิก', left: true, render: (r) => r.invNo || '-' },
+      {
+        label: 'เลขที่ใบเบิก', left: true, render: (r) => r.invNo || '-',
+        cell: (r) => <DocLink label={r.invNo || '-'} onClick={() => openDocByKey(r.docKey)} />,
+      },
       { label: 'จำนวน', render: (r) => qtyFmt(r.qty) },
       { label: 'หน่วย', left: true, render: (r) => r.unit || '-' },
       { label: 'ราคา/หน่วย', render: (r) => money(r.unitPrice) },
@@ -259,6 +294,68 @@ export default function BranchFoodCost() {
     ],
     foot: ['รวม', '', qtyFmt(it.qty), '', '', money(it.amount)],
   });
+
+  /* ── ใบเบิกรายใบ ── */
+  const docs = detail?.docs || [];
+  const catLabel = (k) => FOOD_COST_CATS.find((c) => c.key === k)?.label || '';
+
+  const showDoc = (d) => setModal({
+    title: `ใบเบิก ${d.docLabel} — สาขา ${selected}`,
+    subtitle: `วันที่ ${d.docDate} • ${d.docType} • ${d.items.length} รายการ • ${baht(d.amount)}`,
+    rows: d.items,
+    cols: [
+      { label: 'รหัส', left: true, render: (r) => r.itemCode },
+      { label: 'รายการ', left: true, render: (r) => r.itemName || '-' },
+      { label: 'หมวด', left: true, render: (r) => catLabel(r.cat) },
+      { label: 'จำนวน', render: (r) => qtyFmt(r.qty) },
+      { label: 'หน่วย', left: true, render: (r) => r.unit || '-' },
+      { label: 'ราคา/หน่วย', render: (r) => money(r.unitPrice) },
+      { label: 'มูลค่ารวม', cls: 'text-rose-600', render: (r) => money(r.amount) },
+    ],
+    foot: ['', 'รวม', '', '', '', '', money(d.amount)],
+  });
+  const openDocByKey = (key) => {
+    const d = docs.find((x) => x.docLabel === key);
+    if (d) showDoc(d);
+  };
+
+  /** Excel ใบเบิกทุกใบของสาขา — ชีตสรุปรายใบ + ชีตรายการทุกบรรทัด */
+  const exportDocsXlsx = () => {
+    if (!docs.length) return;
+    const head = { font: { bold: true, color: { rgb: 'FFFFFF' } }, fill: { patternType: 'solid', fgColor: { rgb: '334155' } } };
+    const sheet = (aoa, headRow, widths, boldRow) => {
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = widths.map((w) => ({ wch: w }));
+      widths.forEach((_, c) => {
+        const h = ws[XLSX.utils.encode_cell({ r: headRow, c })];
+        if (h) h.s = head;
+        const f = boldRow !== undefined && ws[XLSX.utils.encode_cell({ r: boldRow, c })];
+        if (f) f.s = { font: { bold: true } };
+      });
+      const t = ws.A1;
+      if (t) t.s = { font: { bold: true, sz: 13 } };
+      return ws;
+    };
+    const title = `ใบเบิกสาขา ${String(selected).toUpperCase()} ${data.start} ถึง ${data.end}`;
+    const sorted = docs.slice().sort((a, b) => String(a.docDate).localeCompare(String(b.docDate)) || a.docLabel.localeCompare(b.docLabel));
+    const sumAmt = Number(sorted.reduce((t, d) => t + d.amount, 0).toFixed(2));
+
+    const s1 = [[title], [],
+      ['วันที่', 'เลขที่ใบเบิก', 'ประเภท', 'จำนวนรายการ', 'มูลค่ารวม'],
+      ...sorted.map((d) => [d.docDate, d.docLabel, d.docType, d.items.length, d.amount]),
+      ['รวม', `${sorted.length} ใบ`, '', sorted.reduce((t, d) => t + d.items.length, 0), sumAmt]];
+    const lines = sorted.flatMap((d) => d.items.map((it) => [d.docDate, d.docLabel, d.docType, it.itemCode, it.itemName || '',
+      catLabel(it.cat), Number(it.qty) || 0, it.unit || '', Number(it.unitPrice) || 0, Number(it.amount) || 0]));
+    const s2 = [[title], [],
+      ['วันที่', 'เลขที่ใบเบิก', 'ประเภท', 'รหัส', 'รายการ', 'หมวด', 'จำนวน', 'หน่วย', 'ราคา/หน่วย', 'มูลค่ารวม'],
+      ...lines,
+      ['รวม', '', '', '', '', '', '', '', '', sumAmt]];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet(s1, 2, [12, 18, 8, 12, 14], s1.length - 1), 'สรุปรายใบ');
+    XLSX.utils.book_append_sheet(wb, sheet(s2, 2, [12, 18, 8, 12, 36, 16, 10, 10, 12, 14], s2.length - 1), 'รายการทุกใบ');
+    XLSX.writeFile(wb, `withdrawals_${selected}_${data.start}_to_${data.end}.xlsx`);
+  };
 
   const showCatItems = (c) => {
     const items = catItems[c.key] || [];
@@ -503,6 +600,52 @@ export default function BranchFoodCost() {
                     <br />* กดหมวดเพื่อดูรายการสินค้า → กดรายการเพื่อดูประวัติเบิก
                     {sales ? ` • % เทียบยอดขายก่อน VAT ${baht(selSales)}` : ''}
                   </p>
+
+                  {/* ใบเบิกรายใบ */}
+                  {detail && (
+                    <div className="border-t border-slate-200">
+                      <div className="px-4 py-3 flex items-center justify-between gap-2">
+                        <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
+                          <FileText size={16} className="text-amber-500" /> ใบเบิกรายใบ
+                          <span className="text-xs font-normal text-slate-400">({docs.length} ใบ • กดเลขที่ใบเบิกเพื่อดูรายการ)</span>
+                        </h4>
+                        <button onClick={exportDocsXlsx} disabled={!docs.length}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500 text-emerald-600 text-xs font-semibold hover:bg-emerald-50 disabled:opacity-40"
+                          title="ส่งออกใบเบิกทุกใบ (สรุปรายใบ + รายการทุกบรรทัด) เป็น Excel">
+                          <Download size={14} /> Excel
+                        </button>
+                      </div>
+                      {docs.length === 0 ? (
+                        <div className="pb-6 text-center text-slate-400 text-sm">ไม่มีใบเบิกในช่วงนี้</div>
+                      ) : (
+                        <div className="max-h-[420px] overflow-auto">
+                          <table className="w-full text-sm border-collapse">
+                            <thead className="sticky top-0"><tr>
+                              <th className={`${TH} !text-left`}>วันที่</th>
+                              <th className={`${TH} !text-left`}>เลขที่ใบเบิก</th>
+                              <th className={TH}>รายการ</th>
+                              <th className={TH}>มูลค่ารวม</th>
+                            </tr></thead>
+                            <tbody>
+                              {docs.map((d) => (
+                                <tr key={d.docLabel} onClick={() => showDoc(d)} className="cursor-pointer hover:bg-amber-50">
+                                  <td className={`${TD} !text-left`}>{d.docDate}</td>
+                                  <td className={`${TD} !text-left`}><DocLink label={d.docLabel} /></td>
+                                  <td className={`${TD} text-slate-500`}>{d.items.length}</td>
+                                  <td className={`${TD} text-rose-600`}>{money(d.amount)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                            <tfoot className="sticky bottom-0"><tr className="bg-slate-50 font-bold">
+                              <td className={`${TD} !text-left !font-sans`} colSpan={2}>รวม {docs.length} ใบ</td>
+                              <td className={TD}>{docs.reduce((t, d) => t + d.items.length, 0)}</td>
+                              <td className={`${TD} text-rose-600`}>{money(docs.reduce((t, d) => t + d.amount, 0))}</td>
+                            </tr></tfoot>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -510,7 +653,11 @@ export default function BranchFoodCost() {
         </>
       )}
 
-      {modal && <TableModal {...modal} onClose={() => setModal(null)} />}
+      {modal && (
+        <TableModal {...modal}
+          onBack={modals.length > 1 ? () => setModals((st) => st.slice(0, -1)) : undefined}
+          onClose={() => setModals([])} />
+      )}
     </div>
   );
 }
