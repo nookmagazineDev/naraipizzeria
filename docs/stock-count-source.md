@@ -70,3 +70,13 @@ endpoint `/sheets/stock-items` กับ `/sheets/stock-total` เพิ่ง�
 - อ่าน HumLaiPOS ไม่ได้ (ไม่มีฐาน/ไม่มีสิทธิ์) = สาขาอื่นยังขึ้นตามปกติ แค่ไม่มียอดของสาขา HumLai (log ที่ host-server)
 
 login ที่ host-server ใช้อ่าน InventoryNarai ต้องอ่าน `HumLaiPOS.dbo.StockCounts` / `dbo.Settings` ได้ด้วย
+
+### คอนเนกชันที่ใช้อ่าน / ตรวจเมื่อไม่ขึ้น
+
+ที่ host-server ตัวอ่านยอดนับของ HumLai ใช้คอนเนกชันของ HumLaiPOS (`host-server/humlai-db.js` → `humlaiQuery`)
+ตัวเดียวกับหน้ายอดขาย UHC ไม่ใช่ของ InventoryNarai — login ของ InventoryNarai อาจไม่มีสิทธิ์ในฐาน HumLaiPOS
+(ตั้ง `HUMLAI_DB_USER` แยกไว้ได้) ทุก query เขียนชื่อฐานเต็ม จึงยิงจากคอนเนกชันไหนก็ได้
+
+ยอดของ UHC ไม่ขึ้น → เปิด `GET <host API>/humlai/stock-ping` ดู:
+`branchMap` (BranchId ของ HumLai → รหัสสาขา), `countsByBranchId` (จำนวนแถวยอดนับ `ORD:` ต่อ BranchId)
+และ `error` / `lastError` — BranchId ที่มียอดนับแต่ไม่อยู่ใน `branchMap` = ต้องผูก `pos_db_key` หรือเพิ่ม `branch_aliases`
