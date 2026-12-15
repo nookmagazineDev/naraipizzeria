@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Loader2, AlertCircle, Download, X, ChevronRight, ChevronLeft, Info, Coins, FileText,
+  Loader2, AlertCircle, Download, X, ChevronRight, ChevronLeft, Info, FileText,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { FOOD_COST_CATS, foodCostCatOf } from '../lib/foodCostCats';
@@ -158,6 +158,7 @@ export default function BranchFoodCost() {
   const [salesNote, setSalesNote] = useState('');
 
   const [selected, setSelected] = useState('');  // รหัสสาขาที่กดดูรายละเอียด
+  const [popupOpen, setPopupOpen] = useState(false); // ป๊อปอัพรายละเอียดสาขา (ปิดแล้วกดสาขาเดิมซ้ำ ไม่ต้องดึงใหม่)
   const [detail, setDetail] = useState(null);    // { code, lines, stock }
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
@@ -173,6 +174,7 @@ export default function BranchFoodCost() {
     setError('');
     setSales(null);
     setSelected('');
+    setPopupOpen(false);
     setDetail(null);
     try {
       const r = await fetch(`/api/food-cost?start=${from}&end=${to}`);
@@ -219,10 +221,9 @@ export default function BranchFoodCost() {
 
   /* ── รายละเอียดสาขา ── */
   const openBranch = async (b) => {
-    if (selected === b.code) return;
+    setPopupOpen(true);
+    if (selected === b.code && (detail || detailLoading)) return;
     setSelected(b.code);
-    // จอไม่กว้างพอ กล่องรายละเอียดอยู่ใต้ตาราง — เลื่อนลงไปให้เห็นเลย
-    setTimeout(() => document.getElementById('food-cost-detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     setDetail(null);
     setDetailError('');
     setDetailLoading(true);
@@ -262,6 +263,22 @@ export default function BranchFoodCost() {
   };
 
   const sel = rows.find((b) => b.code === selected);
+  const closeBranch = () => { setPopupOpen(false); setModals([]); };
+
+  // Esc: ปิดหน้าต่างบนสุดก่อน (รายการ/ใบเบิก) แล้วจึงปิดป๊อปอัพสาขา
+  useEffect(() => {
+    if (!popupOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      setModals((st) => {
+        if (st.length) return st.slice(0, -1);
+        setPopupOpen(false);
+        return st;
+      });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [popupOpen]);
   const selSales = sel ? salesOf(sel) : 0;
 
   // ใบเบิกของสาขาที่เลือก: หมวด → สินค้า → บรรทัดเบิก
@@ -300,7 +317,7 @@ export default function BranchFoodCost() {
   const catLabel = (k) => FOOD_COST_CATS.find((c) => c.key === k)?.label || '';
 
   const showDoc = (d) => setModal({
-    title: `ใบเบิก ${d.docLabel} — สาขา ${selected}`,
+    title: `ใบเบิก ${d.docLabel} — สาขา ${String(selected).toUpperCase()}`,
     subtitle: `วันที่ ${d.docDate} • ${d.docType} • ${d.items.length} รายการ • ${baht(d.amount)}`,
     rows: d.items,
     cols: [
@@ -360,7 +377,7 @@ export default function BranchFoodCost() {
   const showCatItems = (c) => {
     const items = catItems[c.key] || [];
     setModal({
-      title: `${c.label} — สาขา ${selected}`, subtitle: `${items.length} รายการ • กดรายการเพื่อดูประวัติเบิก`,
+      title: `${c.label} — สาขา ${String(selected).toUpperCase()}`, subtitle: `${items.length} รายการ • กดรายการเพื่อดูประวัติเบิก`,
       rows: items, onRow: (it) => showHistory(it),
       cols: [
         { label: 'รหัส', left: true, render: (r) => r.itemCode },
@@ -374,7 +391,7 @@ export default function BranchFoodCost() {
   };
 
   const showStock = (title, items) => setModal({
-    title: `${title} — สาขา ${selected}`, subtitle: `${items.length} รายการ`,
+    title: `${title} — สาขา ${String(selected).toUpperCase()}`, subtitle: `${items.length} รายการ`,
     rows: items,
     cols: [
       { label: 'รหัส', left: true, render: (r) => r.itemCode },
@@ -388,7 +405,7 @@ export default function BranchFoodCost() {
   });
 
   const showSup = (items) => setModal({
-    title: `รายจ่ายจาก Supplier — สาขา ${selected}`, subtitle: `${items.length} รายการ`,
+    title: `รายจ่ายจาก Supplier — สาขา ${String(selected).toUpperCase()}`, subtitle: `${items.length} รายการ`,
     rows: items,
     cols: [
       { label: 'วันที่', left: true, render: (r) => r.date },
@@ -477,98 +494,105 @@ export default function BranchFoodCost() {
               sub={sales ? `ยอดขายก่อน VAT ${baht(total.sales)}` : 'รอยอดขาย'} />
           </div>
 
-          <div className="grid grid-cols-1 2xl:grid-cols-[1.3fr_1fr] gap-4 items-start">
-            <div className="space-y-4 min-w-0">
-              {/* เทียบทุกสาขา */}
+          <div className="space-y-4">
+            {/* เทียบทุกสาขา */}
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-4 py-3 flex items-center justify-between">
+                <h3 className="font-bold text-slate-800">เทียบทุกสาขา</h3>
+                <span className="text-xs text-amber-600">กดแถวสาขาเพื่อดูรายละเอียดและใบเบิกรายใบ</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
+                  <thead><tr>
+                    <th className={`${TH} !text-left`}>สาขา</th><th className={TH}>ใบเบิก</th><th className={TH}>Supplier</th>
+                    <th className={TH}>ยกมา − คงเหลือ</th><th className={TH}>Total Food Cost</th><th className={TH}>% ยอดขาย</th>
+                  </tr></thead>
+                  <tbody>
+                    {rows.map((b) => {
+                      const s = salesOf(b);
+                      return (
+                        <tr key={b.code} onClick={() => openBranch(b)}
+                          className={`cursor-pointer ${popupOpen && selected === b.code ? 'bg-amber-50' : 'hover:bg-slate-50'}`}>
+                          <td className={`${TD} !text-left !font-sans font-semibold uppercase`}>{b.code}</td>
+                          <td className={TD}>{money(b.withdraw)}</td>
+                          <td className={TD}>{money(b.sup)}</td>
+                          <td className={TD}>{money(b.prevStock - b.curStock)}</td>
+                          <td className={`${TD} text-rose-600 font-semibold`}>{money(b.foodCost)}</td>
+                          <td className={`${TD} text-slate-500`}>{sales ? pctOf(b.foodCost, s) : '…'}</td>
+                        </tr>
+                      );
+                    })}
+                    {rows.length === 0 && (
+                      <tr><td colSpan={6} className="py-10 text-center text-slate-400">ไม่มีใบเบิกในช่วงนี้</td></tr>
+                    )}
+                  </tbody>
+                  {rows.length > 0 && (
+                    <tfoot><tr className="bg-slate-50 font-bold">
+                      <td className={`${TD} !text-left !font-sans`}>รวม</td>
+                      <td className={TD}>{money(total.withdraw)}</td>
+                      <td className={TD}>{money(total.sup)}</td>
+                      <td className={TD}>{money(total.prevStock - total.curStock)}</td>
+                      <td className={`${TD} text-rose-600`}>{money(total.foodCost)}</td>
+                      <td className={TD}>{sales ? pctOf(total.foodCost, total.sales) : ''}</td>
+                    </tr></tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+
+            {/* แยกหมวดตามสาขา */}
+            {rows.length > 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-                <div className="px-4 py-3 flex items-center justify-between">
-                  <h3 className="font-bold text-slate-800">เทียบทุกสาขา</h3>
-                  <span className="text-xs text-amber-600">กดแถวสาขาเพื่อดูรายละเอียด</span>
-                </div>
+                <h3 className="px-4 py-3 font-bold text-slate-800">ต้นทุนจากใบเบิก แยกหมวดตามสาขา</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm border-collapse">
                     <thead><tr>
-                      <th className={`${TH} !text-left`}>สาขา</th><th className={TH}>ใบเบิก</th><th className={TH}>Supplier</th>
-                      <th className={TH}>ยกมา − คงเหลือ</th><th className={TH}>Total Food Cost</th><th className={TH}>% ยอดขาย</th>
+                      <th className={`${TH} !text-left sticky left-0`}>หมวด</th>
+                      {rows.map((b) => <th key={b.code} className={`${TH} uppercase`}>{b.code}</th>)}
+                      <th className={TH}>รวม</th>
                     </tr></thead>
                     <tbody>
-                      {rows.map((b) => {
-                        const s = salesOf(b);
-                        return (
-                          <tr key={b.code} onClick={() => openBranch(b)}
-                            className={`cursor-pointer ${selected === b.code ? 'bg-amber-50' : 'hover:bg-slate-50'}`}>
-                            <td className={`${TD} !text-left !font-sans font-semibold uppercase`}>{b.code}</td>
-                            <td className={TD}>{money(b.withdraw)}</td>
-                            <td className={TD}>{money(b.sup)}</td>
-                            <td className={TD}>{money(b.prevStock - b.curStock)}</td>
-                            <td className={`${TD} text-rose-600 font-semibold`}>{money(b.foodCost)}</td>
-                            <td className={`${TD} text-slate-500`}>{sales ? pctOf(b.foodCost, s) : '…'}</td>
-                          </tr>
-                        );
-                      })}
-                      {rows.length === 0 && (
-                        <tr><td colSpan={6} className="py-10 text-center text-slate-400">ไม่มีใบเบิกในช่วงนี้</td></tr>
-                      )}
+                      {FOOD_COST_CATS.map((c) => (
+                        <tr key={c.key}>
+                          <td className={`${TD} !text-left !font-sans sticky left-0 bg-white`}>{c.label}</td>
+                          {rows.map((b) => <td key={b.code} className={TD}>{int(b.cats[c.key])}</td>)}
+                          <td className={`${TD} font-semibold`}>{int(total.cats[c.key])}</td>
+                        </tr>
+                      ))}
                     </tbody>
-                    {rows.length > 0 && (
-                      <tfoot><tr className="bg-slate-50 font-bold">
-                        <td className={`${TD} !text-left !font-sans`}>รวม</td>
-                        <td className={TD}>{money(total.withdraw)}</td>
-                        <td className={TD}>{money(total.sup)}</td>
-                        <td className={TD}>{money(total.prevStock - total.curStock)}</td>
-                        <td className={`${TD} text-rose-600`}>{money(total.foodCost)}</td>
-                        <td className={TD}>{sales ? pctOf(total.foodCost, total.sales) : ''}</td>
-                      </tr></tfoot>
-                    )}
+                    <tfoot><tr className="bg-slate-50 font-bold">
+                      <td className={`${TD} !text-left !font-sans sticky left-0 bg-slate-50`}>รวมใบเบิก</td>
+                      {rows.map((b) => <td key={b.code} className={TD}>{int(b.withdraw)}</td>)}
+                      <td className={TD}>{int(total.withdraw)}</td>
+                    </tr></tfoot>
                   </table>
                 </div>
               </div>
+            )}
+          </div>
+        </>
+      )}
 
-              {/* แยกหมวดตามสาขา */}
-              {rows.length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-                  <h3 className="px-4 py-3 font-bold text-slate-800">ต้นทุนจากใบเบิก แยกหมวดตามสาขา</h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm border-collapse">
-                      <thead><tr>
-                        <th className={`${TH} !text-left sticky left-0`}>หมวด</th>
-                        {rows.map((b) => <th key={b.code} className={`${TH} uppercase`}>{b.code}</th>)}
-                        <th className={TH}>รวม</th>
-                      </tr></thead>
-                      <tbody>
-                        {FOOD_COST_CATS.map((c) => (
-                          <tr key={c.key}>
-                            <td className={`${TD} !text-left !font-sans sticky left-0 bg-white`}>{c.label}</td>
-                            {rows.map((b) => <td key={b.code} className={TD}>{int(b.cats[c.key])}</td>)}
-                            <td className={`${TD} font-semibold`}>{int(total.cats[c.key])}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot><tr className="bg-slate-50 font-bold">
-                        <td className={`${TD} !text-left !font-sans sticky left-0 bg-slate-50`}>รวมใบเบิก</td>
-                        {rows.map((b) => <td key={b.code} className={TD}>{int(b.withdraw)}</td>)}
-                        <td className={TD}>{int(total.withdraw)}</td>
-                      </tr></tfoot>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* รายละเอียดสาขา — หน้าตาเดียวกับส่วน Cost ของหน้าสรุปกำไรสาขา */}
-            <div id="food-cost-detail" className="bg-white rounded-2xl border border-slate-200 overflow-hidden 2xl:sticky 2xl:top-4">
-              {!sel ? (
-                <div className="py-20 px-6 text-center text-slate-400 text-sm">
-                  <Coins className="mx-auto mb-2 text-slate-300" size={32} />
-                  กดแถวสาขาในตาราง "เทียบทุกสาขา" เพื่อดูรายละเอียด
-                </div>
-              ) : (
+      {/* รายละเอียดสาขา (ป๊อปอัพ) — หน้าตาเดียวกับส่วน Cost ของหน้าสรุปกำไรสาขา + ใบเบิกรายใบ */}
+      {popupOpen && sel && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60" onClick={closeBranch}>
+          <div className="bg-white rounded-2xl w-full max-w-6xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}>
                 <>
-                  <div className="px-4 py-3 flex items-center justify-between">
-                    <h3 className="font-bold text-slate-800">รายละเอียด — สาขา <span className="uppercase">{sel.code}</span></h3>
-                    {detailLoading && <Loader2 size={16} className="animate-spin text-slate-400" />}
+                  <div className="px-5 py-3 bg-slate-800 text-white flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-bold">รายละเอียด — สาขา <span className="uppercase">{sel.code}</span></h3>
+                      <p className="text-xs text-slate-300">{data.start} ถึง {data.end} • Total Food Cost {baht(sel.foodCost)}
+                        {sales ? ` (${pctOf(sel.foodCost, selSales)} ของยอดขาย)` : ''}</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {detailLoading && <Loader2 size={16} className="animate-spin text-slate-300" />}
+                      <button onClick={closeBranch} className="p-1 rounded hover:bg-slate-700" title="ปิด"><X size={18} /></button>
+                    </div>
                   </div>
-                  {detailError && <div className="mx-4 mb-3 text-sm text-rose-600">{detailError}</div>}
+                  {detailError && <div className="mx-4 mt-3 text-sm text-rose-600">{detailError}</div>}
+                  <div className="flex-1 overflow-auto grid grid-cols-1 lg:grid-cols-2 lg:divide-x divide-slate-200 items-start">
+                  <div>
                   <table className="w-full border-collapse">
                     <thead><tr><th colSpan={3} className="px-3 py-2 text-sm font-bold text-rose-700 bg-rose-50 border-b border-rose-100">
                       Cost (ต้นทุนจากใบเบิก + สต๊อก)</th></tr></thead>
@@ -600,10 +624,16 @@ export default function BranchFoodCost() {
                     <br />* กดหมวดเพื่อดูรายการสินค้า → กดรายการเพื่อดูประวัติเบิก
                     {sales ? ` • % เทียบยอดขายก่อน VAT ${baht(selSales)}` : ''}
                   </p>
+                  </div>
 
                   {/* ใบเบิกรายใบ */}
-                  {detail && (
-                    <div className="border-t border-slate-200">
+                  <div className="border-t lg:border-t-0 border-slate-200">
+                  {!detail ? (
+                    <div className="py-16 text-center text-slate-400 text-sm">
+                      {detailLoading ? <><Loader2 size={16} className="animate-spin inline mr-2" />กำลังดึงใบเบิก…</> : 'ดึงใบเบิกไม่สำเร็จ'}
+                    </div>
+                  ) : (
+                    <div>
                       <div className="px-4 py-3 flex items-center justify-between gap-2">
                         <h4 className="font-bold text-slate-800 flex items-center gap-1.5">
                           <FileText size={16} className="text-amber-500" /> ใบเบิกรายใบ
@@ -618,7 +648,7 @@ export default function BranchFoodCost() {
                       {docs.length === 0 ? (
                         <div className="pb-6 text-center text-slate-400 text-sm">ไม่มีใบเบิกในช่วงนี้</div>
                       ) : (
-                        <div className="max-h-[420px] overflow-auto">
+                        <div className="max-h-[60vh] overflow-auto">
                           <table className="w-full text-sm border-collapse">
                             <thead className="sticky top-0"><tr>
                               <th className={`${TH} !text-left`}>วันที่</th>
@@ -646,11 +676,11 @@ export default function BranchFoodCost() {
                       )}
                     </div>
                   )}
+                  </div>
+                  </div>
                 </>
-              )}
-            </div>
           </div>
-        </>
+        </div>
       )}
 
       {modal && (
