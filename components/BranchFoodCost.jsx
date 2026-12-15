@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Loader2, AlertCircle, Download, X, ChevronRight, ChevronLeft, Info, FileText,
+  Loader2, AlertCircle, Download, X, ChevronRight, ChevronLeft, Info, FileText, Package,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { FOOD_COST_CATS, foodCostCatOf } from '../lib/foodCostCats';
@@ -15,7 +15,7 @@ import { exportTableXlsx } from '../lib/exportTable';
  *
  *   /api/food-cost         ยอดรวมต่อสาขา (แยกหมวด) + สต๊อก/Supplier — ทั้งหน้า
  *   /api/food-cost?branch= แนบรายการสต๊อก/Supplier ของสาขาที่กดดู
- *   /api/withdrawals       ใบเบิกทีละใบของสาขาที่กดดู (ใบเบิกรายใบ / รายการในหมวด → ประวัติเบิก)
+ *   /api/withdrawals       ใบเบิกทีละใบของสาขาที่กดดู (ใบเบิกรายใบ / รายการที่เบิก → ประวัติเบิก)
  *   lib/laborSales.js      ยอดขายก่อน VAT ต่อสาขา (ไว้คิด % ของยอดขาย) — ดึงต่อท้ายเพราะช้ากว่า
  */
 
@@ -158,7 +158,8 @@ export default function BranchFoodCost() {
   const [salesNote, setSalesNote] = useState('');
 
   const [selected, setSelected] = useState('');  // รหัสสาขาที่กดดูรายละเอียด
-  const [popupOpen, setPopupOpen] = useState(false); // ป๊อปอัพรายละเอียดสาขา (ปิดแล้วกดสาขาเดิมซ้ำ ไม่ต้องดึงใหม่)
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [itemQ, setItemQ] = useState('');          // ค้นหาในรายการที่เบิก // ป๊อปอัพรายละเอียดสาขา (ปิดแล้วกดสาขาเดิมซ้ำ ไม่ต้องดึงใหม่)
   const [detail, setDetail] = useState(null);    // { code, lines, stock }
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
@@ -224,6 +225,7 @@ export default function BranchFoodCost() {
     setPopupOpen(true);
     if (selected === b.code && (detail || detailLoading)) return;
     setSelected(b.code);
+    setItemQ('');
     setDetail(null);
     setDetailError('');
     setDetailLoading(true);
@@ -281,19 +283,24 @@ export default function BranchFoodCost() {
   }, [popupOpen]);
   const selSales = sel ? salesOf(sel) : 0;
 
-  // ใบเบิกของสาขาที่เลือก: หมวด → สินค้า → บรรทัดเบิก
-  const catItems = useMemo(() => {
-    const out = {};
-    FOOD_COST_CATS.forEach((c) => { out[c.key] = {}; });
+  // ใบเบิกของสาขาที่เลือก รวมต่อสินค้า (ทุกหมวด) → บรรทัดเบิก
+  const allItems = useMemo(() => {
+    const m = {};
     for (const ln of detail?.lines || []) {
-      const m = out[ln.cat] || out.other;
-      const it = m[ln.itemCode] || (m[ln.itemCode] = { itemCode: ln.itemCode, itemName: ln.itemName, unit: ln.unit, qty: 0, amount: 0, lines: [] });
+      const it = m[ln.itemCode] || (m[ln.itemCode] = {
+        itemCode: ln.itemCode, itemName: ln.itemName, unit: ln.unit, cat: ln.cat, qty: 0, amount: 0, lines: [],
+      });
       it.qty += ln.qty;
       it.amount += ln.amount;
       it.lines.push(ln);
     }
-    return Object.fromEntries(Object.entries(out).map(([k, m]) => [k, Object.values(m).sort((a, b) => b.amount - a.amount)]));
+    return Object.values(m).sort((x, y) => y.amount - x.amount);
   }, [detail]);
+  const shownItems = useMemo(() => {
+    const q = itemQ.trim().toLowerCase();
+    if (!q) return allItems;
+    return allItems.filter((it) => it.itemCode.toLowerCase().includes(q) || String(it.itemName).toLowerCase().includes(q));
+  }, [allItems, itemQ])
 
   const showHistory = (it) => setModal({
     title: it.itemName, subtitle: `รหัส ${it.itemCode} • เบิก ${it.lines.length} ครั้ง`,
@@ -336,6 +343,34 @@ export default function BranchFoodCost() {
     if (d) showDoc(d);
   };
 
+  /** Excel รายการที่เบิก (รวมต่อสินค้า) ของสาขา + ส่วนประกอบ Total Food Cost ด้านบน */
+  const exportItemsXlsx = () => {
+    if (!allItems.length) return;
+    exportTableXlsx({
+      title: `รายการที่เบิก สาขา ${String(selected).toUpperCase()} ${data.start} ถึง ${data.end}`,
+      subtitle: `${allItems.length} รายการ`,
+      header: [
+        { label: 'รวมต้นทุนจากใบเบิก', v: sel.withdraw },
+        { label: '+ รายจ่ายจาก Supplier', v: sel.sup },
+        { label: '+ ยอดยกมาเดือนที่แล้ว', v: sel.prevStock },
+        { label: '− ยอดมูลค่าสตอคปัจจุบัน', v: -sel.curStock },
+      ],
+      total: sel.foodCost,
+      fileName: `withdraw_items_${selected}_${data.start}_to_${data.end}`,
+      cols: [
+        { label: 'รหัส', render: (r) => r.itemCode },
+        { label: 'รายการ', render: (r) => r.itemName },
+        { label: 'หมวด', render: (r) => catLabel(r.cat) },
+        { label: 'จำนวน', right: true, x: (r) => Number(r.qty.toFixed(2)), render: () => '' },
+        { label: 'หน่วย', render: (r) => r.unit || '' },
+        { label: 'เบิก (ครั้ง)', right: true, x: (r) => r.lines.length, render: () => '' },
+        { label: 'มูลค่ารวม', right: true, x: (r) => Number(r.amount.toFixed(2)), render: () => '' },
+      ],
+      rows: allItems,
+      foot: ['', 'รวม', '', '', '', '', Number(allItems.reduce((t, r) => t + r.amount, 0).toFixed(2))],
+    });
+  };
+
   /** Excel ใบเบิกทุกใบของสาขา — ชีตสรุปรายใบ + ชีตรายการทุกบรรทัด */
   const exportDocsXlsx = () => {
     if (!docs.length) return;
@@ -372,22 +407,6 @@ export default function BranchFoodCost() {
     XLSX.utils.book_append_sheet(wb, sheet(s1, 2, [12, 18, 8, 12, 14], s1.length - 1), 'สรุปรายใบ');
     XLSX.utils.book_append_sheet(wb, sheet(s2, 2, [12, 18, 8, 12, 36, 16, 10, 10, 12, 14], s2.length - 1), 'รายการทุกใบ');
     XLSX.writeFile(wb, `withdrawals_${selected}_${data.start}_to_${data.end}.xlsx`);
-  };
-
-  const showCatItems = (c) => {
-    const items = catItems[c.key] || [];
-    setModal({
-      title: `${c.label} — สาขา ${String(selected).toUpperCase()}`, subtitle: `${items.length} รายการ • กดรายการเพื่อดูประวัติเบิก`,
-      rows: items, onRow: (it) => showHistory(it),
-      cols: [
-        { label: 'รหัส', left: true, render: (r) => r.itemCode },
-        { label: 'รายการ', left: true, render: (r) => r.itemName },
-        { label: 'จำนวน', render: (r) => qtyFmt(r.qty) },
-        { label: 'หน่วย', left: true, render: (r) => r.unit || '-' },
-        { label: 'มูลค่ารวม', cls: 'text-rose-600', render: (r) => money(r.amount) },
-      ],
-      foot: ['', 'รวม', '', '', money(items.reduce((s, r) => s + r.amount, 0))],
-    });
   };
 
   const showStock = (title, items) => setModal({
@@ -592,38 +611,94 @@ export default function BranchFoodCost() {
                   </div>
                   {detailError && <div className="mx-4 mt-3 text-sm text-rose-600">{detailError}</div>}
                   <div className="flex-1 overflow-auto grid grid-cols-1 lg:grid-cols-2 lg:divide-x divide-slate-200 items-start">
-                  <div>
-                  <table className="w-full border-collapse">
-                    <thead><tr><th colSpan={3} className="px-3 py-2 text-sm font-bold text-rose-700 bg-rose-50 border-b border-rose-100">
-                      Cost (ต้นทุนจากใบเบิก + สต๊อก)</th></tr></thead>
-                    <tbody>
-                      {FOOD_COST_CATS.map((c) => (
-                        <CostRow key={c.key} label={c.label} value={sel.cats[c.key]} pct={pctOf(sel.cats[c.key], selSales)}
-                          onClick={detail ? () => showCatItems(c) : undefined} />
-                      ))}
-                      <CostRow label="รวมต้นทุนจากใบเบิก" value={sel.withdraw} pct={pctOf(sel.withdraw, selSales)} bold />
-                      <CostRow indent label={`+ รายจ่ายจาก Supplier${sel.supCount ? ` (${sel.supCount} รายการ)` : ''}`}
-                        value={sel.sup} pct={pctOf(sel.sup, selSales)}
-                        onClick={detail?.stock?.supCost?.items?.length ? () => showSup(detail.stock.supCost.items) : undefined} />
-                      <CostRow indent label={`+ ยอดยกมาเดือนที่แล้ว${stockTag(sel.prevDate, sel.prevSource)}`}
-                        value={sel.prevStock} pct={pctOf(sel.prevStock, selSales)}
-                        onClick={detail?.stock?.previous?.items?.length ? () => showStock('ยอดยกมาเดือนที่แล้ว', detail.stock.previous.items) : undefined} />
-                      <CostRow indent label={`− ยอดมูลค่าสตอคปัจจุบัน${stockTag(sel.curDate, sel.curSource, ' (ยังไม่นับ)')}`}
-                        value={-sel.curStock} pct={pctOf(sel.curStock, selSales)} tone="text-emerald-600"
-                        onClick={detail?.stock?.current?.items?.length ? () => showStock('ยอดมูลค่าสตอคปัจจุบัน', detail.stock.current.items) : undefined} />
-                      <tr className="bg-rose-50 font-bold text-rose-700">
-                        <td className="px-3 py-2.5">Total Food Cost</td>
-                        <td className="px-3 py-2.5 text-right font-mono">{baht(sel.foodCost)}</td>
-                        <td className="px-3 py-2.5 text-right font-mono text-sm">{pctOf(sel.foodCost, selSales)}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p className="px-4 py-3 text-xs text-slate-400 leading-relaxed">
-                    * Total Food Cost = ต้นทุนจากใบเบิก + รายจ่ายจาก Supplier + ยอดยกมาเดือนที่แล้ว − ยอดมูลค่าสตอคปัจจุบัน
-                    {sel.curUnpriced ? ` • สต๊อกปัจจุบันมี ${sel.curUnpriced} รายการที่ไม่มีราคาในทะเบียน (คิดเป็น 0)` : ''}
-                    <br />* กดหมวดเพื่อดูรายการสินค้า → กดรายการเพื่อดูประวัติเบิก
-                    {sales ? ` • % เทียบยอดขายก่อน VAT ${baht(selSales)}` : ''}
-                  </p>
+                  <div className="flex flex-col">
+                    {/* รายการที่เบิก — รวมต่อสินค้า ไม่แยกหมวด */}
+                    <div className="px-4 py-3 flex items-center justify-between gap-2">
+                      <h4 className="font-bold text-slate-800 flex items-center gap-1.5 min-w-0">
+                        <Package size={16} className="text-amber-500 shrink-0" /> รายการที่เบิก
+                        <span className="text-xs font-normal text-slate-400 truncate">({allItems.length} รายการ • กดรายการเพื่อดูประวัติเบิก)</span>
+                      </h4>
+                      <button onClick={exportItemsXlsx} disabled={!allItems.length}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500 text-emerald-600 text-xs font-semibold hover:bg-emerald-50 disabled:opacity-40 shrink-0"
+                        title="ส่งออกรายการที่เบิก (รวมต่อสินค้า) เป็น Excel">
+                        <Download size={14} /> Excel
+                      </button>
+                    </div>
+                    {detail && allItems.length > 0 && (
+                      <div className="px-4 pb-2">
+                        <input value={itemQ} onChange={(e) => setItemQ(e.target.value)} placeholder="ค้นหารหัส / ชื่อสินค้า"
+                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm" />
+                      </div>
+                    )}
+                    {!detail ? (
+                      <div className="py-16 text-center text-slate-400 text-sm">
+                        {detailLoading ? <><Loader2 size={16} className="animate-spin inline mr-2" />กำลังดึงใบเบิก…</> : 'ดึงใบเบิกไม่สำเร็จ'}
+                      </div>
+                    ) : allItems.length === 0 ? (
+                      <div className="py-10 text-center text-slate-400 text-sm">ไม่มีรายการเบิกในช่วงนี้</div>
+                    ) : (
+                      <div className="max-h-[42vh] overflow-auto">
+                        <table className="w-full text-sm border-collapse">
+                          <thead className="sticky top-0"><tr>
+                            <th className={`${TH} !text-left`}>รายการ</th>
+                            <th className={TH}>จำนวน</th>
+                            <th className={`${TH} !text-left`}>หน่วย</th>
+                            <th className={TH}>มูลค่า</th>
+                            <th className={TH}>%</th>
+                          </tr></thead>
+                          <tbody>
+                            {shownItems.map((it) => (
+                              <tr key={it.itemCode} onClick={() => showHistory(it)} className="cursor-pointer hover:bg-amber-50">
+                                <td className={`${TD} !text-left !font-sans !whitespace-normal`}>
+                                  <div className="text-slate-800">{it.itemName}</div>
+                                  <div className="text-[11px] text-slate-400 font-mono">{it.itemCode} • เบิก {it.lines.length} ครั้ง</div>
+                                </td>
+                                <td className={TD}>{qtyFmt(it.qty)}</td>
+                                <td className={`${TD} !text-left !font-sans text-slate-500`}>{it.unit || '-'}</td>
+                                <td className={`${TD} text-rose-600`}>{money(it.amount)}</td>
+                                <td className={`${TD} text-xs text-slate-400`}>{pctOf(it.amount, selSales)}</td>
+                              </tr>
+                            ))}
+                            {shownItems.length === 0 && (
+                              <tr><td colSpan={5} className="py-8 text-center text-slate-400">ไม่พบ "{itemQ}"</td></tr>
+                            )}
+                          </tbody>
+                          <tfoot className="sticky bottom-0"><tr className="bg-slate-50 font-bold">
+                            <td className={`${TD} !text-left !font-sans`} colSpan={3}>
+                              รวม {shownItems.length}{itemQ ? ` จาก ${allItems.length}` : ''} รายการ
+                            </td>
+                            <td className={`${TD} text-rose-600`}>{money(shownItems.reduce((t, it) => t + it.amount, 0))}</td>
+                            <td className={TD} />
+                          </tr></tfoot>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* สรุป Total Food Cost */}
+                    <table className="w-full border-collapse border-t border-slate-200">
+                      <tbody>
+                        <CostRow label="รวมต้นทุนจากใบเบิก" value={sel.withdraw} pct={pctOf(sel.withdraw, selSales)} bold />
+                        <CostRow indent label={`+ รายจ่ายจาก Supplier${sel.supCount ? ` (${sel.supCount} รายการ)` : ''}`}
+                          value={sel.sup} pct={pctOf(sel.sup, selSales)}
+                          onClick={detail?.stock?.supCost?.items?.length ? () => showSup(detail.stock.supCost.items) : undefined} />
+                        <CostRow indent label={`+ ยอดยกมาเดือนที่แล้ว${stockTag(sel.prevDate, sel.prevSource)}`}
+                          value={sel.prevStock} pct={pctOf(sel.prevStock, selSales)}
+                          onClick={detail?.stock?.previous?.items?.length ? () => showStock('ยอดยกมาเดือนที่แล้ว', detail.stock.previous.items) : undefined} />
+                        <CostRow indent label={`− ยอดมูลค่าสตอคปัจจุบัน${stockTag(sel.curDate, sel.curSource, ' (ยังไม่นับ)')}`}
+                          value={-sel.curStock} pct={pctOf(sel.curStock, selSales)} tone="text-emerald-600"
+                          onClick={detail?.stock?.current?.items?.length ? () => showStock('ยอดมูลค่าสตอคปัจจุบัน', detail.stock.current.items) : undefined} />
+                        <tr className="bg-rose-50 font-bold text-rose-700">
+                          <td className="px-3 py-2.5">Total Food Cost</td>
+                          <td className="px-3 py-2.5 text-right font-mono">{baht(sel.foodCost)}</td>
+                          <td className="px-3 py-2.5 text-right font-mono text-sm">{pctOf(sel.foodCost, selSales)}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="px-4 py-3 text-xs text-slate-400 leading-relaxed">
+                      * Total Food Cost = ต้นทุนจากใบเบิก + รายจ่ายจาก Supplier + ยอดยกมาเดือนที่แล้ว − ยอดมูลค่าสตอคปัจจุบัน
+                      {sel.curUnpriced ? ` • สต๊อกปัจจุบันมี ${sel.curUnpriced} รายการที่ไม่มีราคาในทะเบียน (คิดเป็น 0)` : ''}
+                      {sales ? ` • % เทียบยอดขายก่อน VAT ${baht(selSales)}` : ''}
+                    </p>
                   </div>
 
                   {/* ใบเบิกรายใบ */}
