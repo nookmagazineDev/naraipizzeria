@@ -43,6 +43,7 @@
 // ════════════════════════════════════════════════════════════
 const express = require('express');
 const { q } = require('./qcrd-db');
+const { humlaiQuery } = require('./humlai-db'); // ยอดนับสต๊อกของสาขา HumLai (lib/humlaiStockSql.mjs)
 
 // ตรรกะทั้งหมด (คิดจำนวน/ผลรวมค่าใช้จ่าย, คัดยอดปิดรอบล่าสุด, แก้เฉพาะฟิลด์ที่ส่งมา)
 // อยู่ใน lib/sheetsSql.mjs เพื่อให้ฝั่ง Vercel ที่ต่อ SQL ตรงใช้ตรรกะชุดเดียวกันเป๊ะ
@@ -88,7 +89,7 @@ let stockPromise = null;
 function getStockCount() {
   if (!stockPromise) {
     stockPromise = import('../lib/stockCountSql.mjs')
-      .then(m => m.createStockCount({ q }))
+      .then(m => m.createStockCount({ q, hq: humlaiQuery }))
       .catch(err => { stockPromise = null; throw err; });
   }
   return stockPromise;
@@ -99,7 +100,7 @@ let foodCostPromise = null;
 function getFoodCost() {
   if (!foodCostPromise) {
     foodCostPromise = import('../lib/foodCostSql.mjs')
-      .then(m => m.createFoodCost({ q }))
+      .then(m => m.createFoodCost({ q, hq: humlaiQuery }))
       .catch(err => { foodCostPromise = null; throw err; });
   }
   return foodCostPromise;

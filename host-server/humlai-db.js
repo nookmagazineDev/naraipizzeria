@@ -75,9 +75,27 @@ function getCore() {
   return corePromise;
 }
 
+// ยอดนับสต๊อกของสาขา HumLai (lib/humlaiStockSql.mjs) — ใช้ตรวจตอนหน้าสต๊อกไม่ขึ้นยอดของ UHC
+let stockPromise = null;
+function getStock() {
+  if (!stockPromise) {
+    stockPromise = import('../lib/humlaiStockSql.mjs')
+      .then(m => m.createHumlaiStock({ hq: q }))
+      .catch(err => { stockPromise = null; throw err; });
+  }
+  return stockPromise;
+}
+
 const str = v => (v === null || v === undefined ? '' : String(v).trim());
 
 function mountHumlai(app) {
+  // GET /humlai/stock-ping — อ่านยอดนับของสาขา HumLai ได้ไหม (ไม่มีตัวเลขสต๊อก จึงไม่ต้องมีกุญแจ เหมือน /humlai/ping)
+  app.get('/humlai/stock-ping', (req, res) => {
+    getStock().then(s => s.ping())
+      .then(data => res.json({ status: 'success', ...data }))
+      .catch(err => res.status(500).json({ status: 'error', message: err.message }));
+  });
+
   const range = req => ({ start: str(req.query.start), end: str(req.query.end), outlet: str(req.query.outlet) });
 
   // สองเส้นยอดขายตอบ { data: [...] } / { error } แบบเดียวกับ /cpaidbetweendate ของ NaraiPos
@@ -151,4 +169,6 @@ function mountHumlai(app) {
   });
 }
 
-module.exports = { mountHumlai };
+// หน้าสต๊อก/ต้นทุนใบเบิก (host-server/sheets-db.js) ใช้คอนเนกชันนี้อ่านยอดนับของสาขา HumLai
+// login ของ InventoryNarai อาจไม่มีสิทธิ์ในฐาน HumLaiPOS ส่วนตัวนี้อ่านได้ทั้งสองฐานอยู่แล้ว (หน้ายอดขาย UHC ใช้)
+module.exports = { mountHumlai, humlaiQuery: q };
