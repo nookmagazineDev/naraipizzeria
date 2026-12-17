@@ -2597,7 +2597,7 @@ export default function App() {
                 ⚠️ การซ่อนปุ่มตรงนี้เป็นแค่ชั้นหน้าจอ — ด่านจริงอยู่ที่ middleware.js
                    (ไม่มีตั๋ว = ยิง /api/* ไม่ผ่าน) และ /api/users ที่เช็กบทบาทซ้ำอีกชั้น */}
             {MENU_GROUPS.map((group) => {
-              const items = group.items.filter((i) => can(i.key));
+              const items = group.items.filter((i) => !i.action && can(i.key));
               if (!items.length) return null;
               const style = GROUP_STYLE[group.key] || AMBER_STYLE;
 

@@ -1,12 +1,14 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle, HelpCircle, Banknote, ArrowLeftRight,
-  Download, ChevronDown, ChevronRight, Loader2, AlertCircle, Hash, Image as ImageIcon, CornerDownRight,
+  Download, ChevronDown, ChevronRight, Loader2, AlertCircle, Hash, Image as ImageIcon, CornerDownRight, Ban,
 } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import { addSheet } from '../lib/xlsxSheet';
 import TableDayModal from './TableDayModal';
 import SlipImageModal from './SlipImageModal';
+import VoidBillDialog from './VoidBillDialog';
+import { hasPerm } from '../lib/permissions';
 import { dateLabel } from '../lib/thaiDate';
 import {
   parseKshop, reconcile, sofLabel, SLIP_WINDOW, BILL_BEFORE, BILL_AFTER,
@@ -242,6 +244,14 @@ export default function BankRecon({ branchOf }) {
   // กดที่โต๊ะ → บิล/สลิป/เงินเข้าทั้งหมดของโต๊ะนั้น (TableDayModal)
   const [tableOpen, setTableOpen] = useState(null);
   const [slipImg, setSlipImg] = useState(null);   // สลิปที่กำลังดูรูป
+  // ปุ่มยกเลิกบิล (กลุ่ม "ระบบว่าโอน แต่ธนาคารไม่มี") — เฉพาะบัญชีที่มีสิทธิ์ voidHumlaiBill · ยกเลิกจริงที่ POS
+  const [me, setMe] = useState(null);
+  const [voidOpen, setVoidOpen] = useState(null);   // แถวที่กำลังจะยกเลิก
+  const [voided, setVoided] = useState({});         // เลขบิล → ผลการยกเลิก (แสดงในแถวจนกว่าจะโหลดไฟล์ใหม่)
+  useEffect(() => {
+    fetch('/api/auth', { cache: 'no-store' }).then(r => r.json()).then(j => setMe(j?.data?.user || null)).catch(() => {});
+  }, []);
+  const canVoid = hasPerm(me, 'voidHumlaiBill');
   const Tbl = ({ t, small, order }) => (t
     ? <button type="button" onClick={() => setTableOpen({ t, order })} title="ดูข้อมูลของโต๊ะนี้"
         className={`font-semibold text-sky-700 hover:underline ${small ? 'text-[11px]' : ''}`}>{small ? `โต๊ะ ${t}` : t}</button>
@@ -450,19 +460,42 @@ export default function BankRecon({ branchOf }) {
             {result.noBank.length ? (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px]">
-                  <thead className="bg-slate-50"><tr><th className={th}>เวลา</th><th className={th}>เลขบิล</th><th className={th}>โต๊ะ</th><th className={`${th} text-right`}>ยอดโอน</th><th className={th}>วิธีชำระ</th><th className={th}>รับเงินโดย</th><th className={th}>คำใบ้</th></tr></thead>
+                  <thead className="bg-slate-50"><tr><th className={th}>เวลา</th><th className={th}>เลขบิล</th><th className={th}>โต๊ะ</th><th className={`${th} text-right`}>ยอดโอน</th><th className={th}>วิธีชำระ</th><th className={th}>รับเงินโดย</th><th className={th}>คำใบ้</th>{canVoid && <th className={th} />}</tr></thead>
                   <tbody>
-                    {result.noBank.map((x, i) => (
-                      <tr key={i} className="border-t border-slate-100">
+                    {result.noBank.map((x, i) => {
+                      const v = x.orderNumber && voided[x.orderNumber];
+                      return (
+                      <tr key={i} className={`border-t border-slate-100 ${v ? 'bg-rose-50/40' : ''}`}>
                         <td className={`${td} tabular-nums font-semibold`}>{hm(x.at)}</td>
-                        <td className={`${td} font-mono text-[12px] font-semibold text-amber-700`}>{x.orderNumber || '—'}</td>
+                        <td className={`${td} font-mono text-[12px] font-semibold ${v ? 'text-slate-400 line-through' : 'text-amber-700'}`}>{x.orderNumber || '—'}</td>
                         <td className={td}><Tbl t={x.tableNo} order={x.orderNumber} /></td>
-                        <td className={`${td} text-right tabular-nums font-bold text-orange-700`}>{money(x.amount)}</td>
+                        <td className={`${td} text-right tabular-nums font-bold ${v ? 'text-slate-400 line-through' : 'text-orange-700'}`}>{money(x.amount)}</td>
                         <td className={`${td} text-[12px]`}>{x.method}{x.source === 'slip' && x.slip?.transRef ? <div className="font-mono text-[11px] text-slate-400">{x.slip.transRef}</div> : null}{x.source === 'slip' && <div className="text-[11px]"><SlipImgBtn s={x.slip} onImage={setSlipImg} /></div>}</td>
                         <td className={`${td} text-[12px]`}>{x.by || '—'}</td>
-                        <td className={`${td} text-[12px] text-slate-500`}>{x.hint}<NearBox near={x.near} Tbl={Tbl} onImage={setSlipImg} /></td>
+                        <td className={`${td} text-[12px] text-slate-500`}>{x.hint}<NearBox near={x.near} Tbl={Tbl} onImage={setSlipImg} />
+                          {v && (
+                            <div className="mt-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] text-rose-700">
+                              <b>ยกเลิกแล้ว</b> · {v.reason}
+                              <div className="text-slate-500">โดย {v.by} · {new Date(v.at).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}{v.crmLabel ? ` · ${v.crmLabel}` : ''}</div>
+                              {v.crmError && <div className="text-amber-700">ระบบสมาชิก: {v.crmError}</div>}
+                              {v.logWarning && <div className="text-amber-700">{v.logWarning}</div>}
+                            </div>
+                          )}
+                        </td>
+                        {canVoid && (
+                          <td className={`${td} text-right`}>
+                            {v ? <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 whitespace-nowrap"><CheckCircle2 size={13} /> ยกเลิกแล้ว</span>
+                              : x.orderNumber ? (
+                                <button onClick={() => setVoidOpen(x)} title="ยกเลิกบิลนี้ใน POS หำไหล (ต้องระบุสาเหตุและลงชื่อ)"
+                                  className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 whitespace-nowrap">
+                                  <Ban size={13} /> ยกเลิกบิล
+                                </button>
+                              ) : null}
+                          </td>
+                        )}
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -534,6 +567,12 @@ export default function BankRecon({ branchOf }) {
         <TableDayModal table={tableOpen.t} focus={tableOpen.order} bills={mine.bills} slips={mine.slips} result={result}
           dateText={p.dates.map(dateLabel).join(', ')} branchText={outlet ? branchOf(outlet) : ''}
           onClose={() => setTableOpen(null)} onImage={setSlipImg} />
+      )}
+      {voidOpen && (
+        <VoidBillDialog me={me} branchCode={outlet ? branchOf(outlet) : ''}
+          bill={{ orderNumber: voidOpen.orderNumber, amount: voidOpen.amount, tableNo: voidOpen.tableNo, time: hm(voidOpen.at), method: voidOpen.method }}
+          onClose={() => setVoidOpen(null)}
+          onDone={(d) => { setVoided(prev => ({ ...prev, [voidOpen.orderNumber]: d })); setVoidOpen(null); }} />
       )}
       {slipImg && (
         <SlipImageModal id={slipImg.id} onClose={() => setSlipImg(null)}
