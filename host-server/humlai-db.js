@@ -123,6 +123,16 @@ function mountHumlai(app) {
   app.get('/humlai/ctranbetweendate', (req, res) =>
     sendPos(res, getCore().then(c => c.readItems(range(req))), 'ctran'));
 
+  // บิลที่ยกเลิกแล้ว (BillVoids) + รายการของบิลนั้น — แยกเส้นจากยอดขาย เพื่อไม่ให้ไปปนยอดของหน้าอื่น
+  // หน้า ACC › รายงานยอดการขาย / รายละเอียดรายการ ต่อท้ายตารางแบบขีดฆ่า ไม่นับยอด
+  // คืน { data: [...บิล, ...รายการ] } แยกด้วย rowType 'bill' / 'item'
+  app.get('/humlai/voidbetweendate', (req, res) =>
+    sendPos(res, getCore().then(async c => {
+      const r = range(req);
+      const [bills, items] = await Promise.all([c.readBills(r, { voided: true }), c.readItems(r, { voided: true })]);
+      return bills.map(b => ({ ...b, rowType: 'bill' })).concat(items.map(i => ({ ...i, rowType: 'item' })));
+    }), 'void'));
+
   // บันทึกการเตรียม/การทิ้งจากหลังบ้าน HumLai (ไม่ใช่บิล) — หน้า ACC › รายละเอียดรายการ ต่อท้ายตาราง
   app.get('/humlai/prepwastebetweendate', (req, res) =>
     sendPos(res, getCore().then(c => c.readPrepWaste(range(req))), 'prepwaste'));
