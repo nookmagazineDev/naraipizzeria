@@ -110,13 +110,16 @@ function Card({ label, value, color, sub, chips, source, onOpen, loading, error 
  * @param {string} p.selectedCode  รหัสสาขาที่เลือกในแดชบอร์ด ('' = ทุกสาขา)
  * @param {(key) => boolean} p.can  สิทธิ์เมนู (ไว้ซ่อนปุ่ม "ดู" ของเมนูที่ไม่มีสิทธิ์)
  * @param {(key) => void} p.onOpen  เปลี่ยนไปเมนูนั้น
+ * @param {{loading, error, data}|null} p.foodChunk  ผล /api/food-cost ที่แดชบอร์ดโหลดไว้แล้ว (ไม่ส่ง = โหลดเอง)
  */
-export default function DashboardCostSummary({ start, end, salesRows, bills = [], codeOfOutlet, selectedCode, can, onOpen }) {
+export default function DashboardCostSummary({ start, end, salesRows, bills = [], codeOfOutlet, selectedCode, can, onOpen, foodChunk = null }) {
   const [drill, setDrill] = useState(null); // { kind, code }
   const rangeKey = start && end ? `${start}~${end}` : '';
   const months = useMemo(() => (rangeKey ? monthsIn(start, end) : []), [rangeKey, start, end]);
 
-  const food = useChunk(rangeKey && `f${rangeKey}`, () => getJson(`/api/food-cost?start=${start}&end=${end}`));
+  // แดชบอร์ดโหลด food-cost ไว้แล้ว (การ์ดยอดใบเบิกจริง) → ใช้ชุดนั้น ไม่ยิงซ้ำ · ไม่ส่งมา = โหลดเอง
+  const ownFood = useChunk(!foodChunk && rangeKey && `f${rangeKey}`, () => getJson(`/api/food-cost?start=${start}&end=${end}`));
+  const food = foodChunk || ownFood;
   const labor = useChunk(rangeKey && `l${rangeKey}`, () => getJson(`/api/hr-schedule?start=${start}&end=${end}&summary=1`));
   const expense = useChunk(rangeKey && 'expenses', () => expenseApiCall('getExpenses', {}));
 

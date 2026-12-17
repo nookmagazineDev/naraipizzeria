@@ -64,6 +64,7 @@ import MemberLookup from '../components/MemberLookup';
 import TransferCheck from '../components/TransferCheck';
 import BranchFoodCost from '../components/BranchFoodCost';
 import DashboardCostSummary from '../components/DashboardCostSummary';
+import CostDrillModal from '../components/CostDrillModal';
 import QcRdMenu from '../components/QcRdMenu';
 import QcRdItems from '../components/QcRdItems';
 import QcRdProduction from '../components/QcRdProduction';
@@ -355,6 +356,8 @@ const DASH_CARDS = [
     cols: [['ต้นทุนรวม', 'cost'], ['ยอดขายก่อน VAT', 'beforeVat'], ['ต้นทุน %', 'costPct']] },
   { key: 'prep', title: 'ต้นทุนโต๊ะเตรียม(กก)',
     cols: [['ต้นทุนโต๊ะเตรียม', 'prepCost'], ['จำนวน (กก.)', 'prepQty']] },
+  { key: 'withdraw', title: 'ยอดใบเบิกจริง',
+    cols: [['ยอดใบเบิก', 'withdraw'], ['ยอดขายก่อน VAT', 'beforeVat'], ['ใบเบิก % ของยอดขาย', 'withdrawPct']] },
   { key: 'profit', title: 'กำไร ขาดทุนสุทธิ',
     cols: [['ยอดขายก่อน VAT', 'beforeVat'], ['ต้นทุนรวม', 'cost'], ['กำไรสุทธิ', 'profit'], ['อัตรากำไร %', 'profitPct']] },
   { key: 'bills', title: 'จำนวนบิลทั้งหมด',
@@ -856,6 +859,10 @@ export default function App() {
   const [excludedRaw, setExcludedRaw] = useState([]);
   const [excludedModalOpen, setExcludedModalOpen] = useState(false);
   const [billsModalOpen, setBillsModalOpen] = useState(false);
+  // การ์ด "ยอดใบเบิกจริง" — /api/food-cost (ชุดเดียวกับ ACC › ต้นทุนใบเบิกสาขา) โหลดครั้งเดียว แบ่งให้การ์ดสรุปรวมด้านล่างใช้ด้วย
+  const [foodCostChunk, setFoodCostChunk] = useState({ key: '', loading: false, error: '', data: null });
+  const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
+  const [withdrawDrill, setWithdrawDrill] = useState(null);   // { code, outletId }
 
   // Comparison State
   const [compareOutlets, setCompareOutlets] = useState([]); // Array of outlet IDs
@@ -1817,6 +1824,38 @@ export default function App() {
     return { count, memberCount, sumAmount, sumBill, sumVat, sumBeforeVat, sumCover, avgBill, sumCost, sumPrepCost, sumProfit };
   }, [salesRaw, detailRaw, selectedOutlet, costMap, humlaiPrepRows]);
 
+  // โหลดยอดใบเบิก (food-cost) ตามช่วงวันที่ที่แดชบอร์ดโหลดไว้ — เฉพาะคนที่มีสิทธิ์ ACC › ต้นทุนใบเบิกสาขา
+  const canFoodCost = can('foodCost');
+  useEffect(() => {
+    const key = loaded && canFoodCost && loadedRange?.start ? `${loadedRange.start}~${loadedRange.end}` : '';
+    if (!key) return undefined;
+    let alive = true;
+    setFoodCostChunk({ key, loading: true, error: '', data: null });
+    fetch(`/api/food-cost?start=${loadedRange.start}&end=${loadedRange.end}`)
+      .then(r => r.json().catch(() => null).then(j => {
+        if (!j || j.status !== 'success') throw new Error(j?.message || `HTTP ${r.status}`);
+        return j;
+      }))
+      .then(data => { if (alive) setFoodCostChunk({ key, loading: false, error: '', data }); })
+      .catch(e => { if (alive) setFoodCostChunk({ key, loading: false, error: e.message || 'โหลดไม่สำเร็จ', data: null }); });
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, canFoodCost, loadedRange?.start, loadedRange?.end]);
+
+  // ยอดใบเบิกต่อ outletID (สาขาที่ไม่มี outletId ในผล food-cost → หาจากรหัสสาขาในตาราง OUTLETS)
+  const withdrawByOutlet = useMemo(() => {
+    const out = {};
+    const byCode = Object.fromEntries(Object.entries(OUTLETS).map(([id, code]) => [String(code).toLowerCase(), id]));
+    for (const b of foodCostChunk.data?.branches || []) {
+      const oid = String(b.outletId || byCode[String(b.code || '').toLowerCase()] || '');
+      if (!oid) continue;
+      const x = out[oid] || (out[oid] = { outletID: oid, code: String(b.code || '').toUpperCase(), withdraw: 0, sup: 0 });
+      x.withdraw += Number(b.withdraw) || 0;
+      x.sup += Number(b.sup) || 0;
+    }
+    return out;
+  }, [foodCostChunk.data]);
+
   // ตัวเลขของ "ทุกการ์ดแดชบอร์ด" แยกตามสาขา — ใช้ทั้งใน modal จำนวนบิลและปุ่มส่งออก Excel ของทุกการ์ด
   // เคารพตัวกรองสาขาที่เลือกอยู่ และใช้ชุดข้อมูล/กติกาเดียวกับ stats เป๊ะ (แถวรวมท้ายตารางจึงตรงกับหน้าการ์ด)
   const branchCardStats = useMemo(() => {
@@ -1827,7 +1866,7 @@ export default function App() {
       if (!g[k]) g[k] = {
         outletID: oid, name: OUTLETS[parseInt(oid)] || k,
         bills: 0, memberBills: 0, gross: 0, vat: 0,
-        cost: 0, prepCost: 0, prepQty: 0, covers: 0, excludedQty: 0, excludedCost: 0,
+        cost: 0, prepCost: 0, prepQty: 0, covers: 0, excludedQty: 0, excludedCost: 0, withdraw: 0,
       };
       return g[k];
     };
@@ -1855,6 +1894,12 @@ export default function App() {
       rowOf(r.outletID).prepCost += humlaiPrepCost(r);
     });
 
+    // ยอดใบเบิกจริง (food-cost) — เฉพาะสาขาที่นับรวม
+    pick(Object.values(withdrawByOutlet)).forEach(w => {
+      if (!isIncludedBranch(OUTLETS[parseInt(w.outletID)] || w.code)) return;
+      if (w.withdraw) rowOf(w.outletID).withdraw += w.withdraw;
+    });
+
     pick(excludedRaw).forEach(r => {
       if (r.void) return;
       const x = rowOf(r.outletID ?? r.OutletID);
@@ -1874,11 +1919,12 @@ export default function App() {
         avgBill: x.bills ? x.gross / x.bills : 0,
         memberPct: x.bills ? (x.memberBills / x.bills) * 100 : 0,
         spendPerHead: x.covers > 0 ? beforeVat / x.covers : 0,
+        withdrawPct: beforeVat > 0 ? (x.withdraw / beforeVat) * 100 : 0,
       };
     };
 
     const raws = Object.values(g);
-    const SUM_KEYS = ['bills', 'memberBills', 'gross', 'vat', 'cost', 'prepCost', 'prepQty', 'covers', 'excludedQty', 'excludedCost'];
+    const SUM_KEYS = ['bills', 'memberBills', 'gross', 'vat', 'cost', 'prepCost', 'prepQty', 'covers', 'excludedQty', 'excludedCost', 'withdraw'];
     const totalRaw = raws.reduce((t, x) => {
       SUM_KEYS.forEach(k => { t[k] += x[k]; });
       return t;
@@ -1888,7 +1934,7 @@ export default function App() {
       rows: raws.map(derive).sort((a, b) => b.beforeVat - a.beforeVat),
       total: derive(totalRaw),
     };
-  }, [salesRaw, detailRaw, excludedRaw, selectedOutlet, costMap, humlaiPrepRows]);
+  }, [salesRaw, detailRaw, excludedRaw, selectedOutlet, costMap, humlaiPrepRows, withdrawByOutlet]);
 
   // การ์ด "จำนวนบิลทั้งหมด" กดแล้วดูได้ว่าสาขาไหนกี่บิล และมีบิลสมาชิกกี่ใบ (เรียงบิลมาก→น้อย)
   const billBranchBreakdown = useMemo(
@@ -3225,6 +3271,41 @@ export default function App() {
                         </div>
                       </button>
 
+                      {/* Card 2c: ยอดใบเบิกจริง — ยอดใบเบิกล้วน ๆ (ยังไม่หัก/บวกสต๊อก) · กดดูรายสาขา → ใบเบิกทีละใบ */}
+                      {canFoodCost && (
+                        <button type="button"
+                          onClick={() => {
+                            if (!foodCostChunk.data) return;
+                            if (selectedOutlet) {
+                              const w = withdrawByOutlet[String(selectedOutlet)];
+                              setWithdrawDrill({ code: (w?.code || OUTLETS[parseInt(selectedOutlet)] || '').toLowerCase(), outletId: String(selectedOutlet) });
+                            } else setWithdrawModalOpen(true);
+                          }}
+                          className="w-full text-left bg-white border border-slate-100 rounded-2xl p-4 shadow-sm flex items-center justify-between cursor-pointer hover:border-pink-300 hover:shadow-md transition-all">
+                          <div className="space-y-1 min-w-0">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">ยอดใบเบิกจริง</span>
+                            {foodCostChunk.loading ? (
+                              <h3 className="text-sm font-semibold text-slate-400 flex items-center gap-1.5 py-1"><Loader2 size={14} className="animate-spin" /> กำลังโหลด…</h3>
+                            ) : foodCostChunk.error ? (
+                              <h3 className="text-xs font-semibold text-rose-600 py-1 truncate" title={foodCostChunk.error}>โหลดไม่ได้: {foodCostChunk.error}</h3>
+                            ) : (
+                              <h3 className="text-lg font-bold text-pink-600 truncate">{dashMoney(branchCardStats.total.withdraw)}</h3>
+                            )}
+                            <p className="text-[10px] text-pink-600 font-semibold">
+                              {foodCostChunk.data
+                                ? `${(branchCardStats.total.withdrawPct || 0).toFixed(1)}% ของยอดขาย • คลิกดู →`
+                                : 'ACC › ต้นทุนใบเบิกสาขา'}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-center gap-1.5 flex-shrink-0">
+                            <div className="w-10 h-10 rounded-xl bg-pink-50 flex items-center justify-center text-pink-500">
+                              <ClipboardList size={20} />
+                            </div>
+                            <CardExportButton onExport={() => exportDashCardXLSX('withdraw')} className="hover:text-pink-600" />
+                          </div>
+                        </button>
+                      )}
+
                       {/* Card 3: Profit / Loss */}
                       <div className="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm flex items-center justify-between">
                         <div className="space-y-1">
@@ -3311,6 +3392,7 @@ export default function App() {
                         มีค่าแรงอยู่ด้วย จึงเปิดให้เฉพาะคนที่มีสิทธิ์เมนู ACC › ต้นทุนใบเบิกสาขา */}
                     {can('foodCost') && (
                       <DashboardCostSummary
+                        foodChunk={foodCostChunk.key ? foodCostChunk : { loading: true, error: '', data: null }}
                         start={loadedRange.start}
                         end={loadedRange.end}
                         salesRows={branchCardStats.rows}
@@ -4578,6 +4660,64 @@ export default function App() {
       {showChangePwd && <ChangePasswordModal onClose={() => setShowChangePwd(false)} />}
 
       {/* จำนวนบิลแยกตามสาขา + บิลที่มีเลขที่สมาชิก */}
+      {/* ยอดใบเบิกจริงรายสาขา (กดจากการ์ดตอนดูทุกสาขา) → กดสาขาเพื่อดูใบเบิกทีละใบ */}
+      {withdrawModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in" onClick={() => setWithdrawModalOpen(false)}>
+          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-scale-up" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between flex-shrink-0">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2"><ClipboardList size={18} className="text-pink-400" /><span>ยอดใบเบิกจริง — แยกสาขา</span></h3>
+                <p className="text-xs text-slate-400 mt-1">{loadedRange.start} ถึง {loadedRange.end} • กดสาขาเพื่อดูใบเบิกทีละใบ</p>
+              </div>
+              <button className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-all" onClick={() => setWithdrawModalOpen(false)}><X size={20} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-6">
+              <div className="overflow-auto border border-slate-100 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                      <th className="px-4 py-3">สาขา</th>
+                      <th className="px-4 py-3 text-right">ยอดขายก่อน VAT</th>
+                      <th className="px-4 py-3 text-right text-pink-600">ยอดใบเบิก</th>
+                      <th className="px-4 py-3 text-right">% ของยอดขาย</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {[...branchCardStats.rows].filter(r => r.withdraw).sort((a, b) => b.withdraw - a.withdraw).map(r => (
+                      <tr key={r.outletID} className="hover:bg-pink-50/50 cursor-pointer"
+                        onClick={() => setWithdrawDrill({ code: (withdrawByOutlet[String(r.outletID)]?.code || r.name || '').toLowerCase(), outletId: String(r.outletID) })}>
+                        <td className="px-4 py-2.5 font-semibold">{outletLabel(r.outletID)}</td>
+                        <td className="px-4 py-2.5 text-right font-mono">{fmtMoney(r.beforeVat)}</td>
+                        <td className="px-4 py-2.5 text-right font-mono text-pink-600 font-bold underline decoration-dotted underline-offset-4">{fmtMoney(r.withdraw)}</td>
+                        <td className="px-4 py-2.5 text-right font-mono">{r.beforeVat > 0 ? `${r.withdrawPct.toFixed(1)}%` : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-pink-50 border-t-2 border-pink-500 font-bold">
+                      <td className="px-4 py-3">รวมทั้งหมด</td>
+                      <td className="px-4 py-3 text-right font-mono">{fmtMoney(branchCardStats.total.beforeVat)}</td>
+                      <td className="px-4 py-3 text-right font-mono text-pink-700">{fmtMoney(branchCardStats.total.withdraw)}</td>
+                      <td className="px-4 py-3 text-right font-mono">{(branchCardStats.total.withdrawPct || 0).toFixed(1)}%</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {withdrawDrill && (
+        <CostDrillModal
+          kind="food"
+          code={withdrawDrill.code}
+          outletId={withdrawDrill.outletId}
+          start={loadedRange.start}
+          end={loadedRange.end}
+          onClose={() => setWithdrawDrill(null)}
+        />
+      )}
+
       {billsModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in" onClick={() => setBillsModalOpen(false)}>
           <div className="bg-white rounded-2xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-scale-up" onClick={e => e.stopPropagation()}>
