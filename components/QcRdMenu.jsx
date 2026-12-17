@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { FileText, Search, Loader2, AlertCircle, CheckCircle, Plus, Pencil, X, Download, Trash2, ChevronLeft, ChevronRight, Info, Power, AlertTriangle, ArrowRightLeft, ClipboardList, Save, Database, Copy } from 'lucide-react';
+import { FileText, Search, Loader2, AlertCircle, CheckCircle, Plus, Pencil, X, Download, Trash2, ChevronLeft, ChevronRight, Info, Power, AlertTriangle, ArrowRightLeft, ClipboardList, Save, Database, Copy, Link2 } from 'lucide-react';
 import { apiCall, syncNote, syncOk, fillUseUnits } from '../lib/qcrdApi';
 import { rcpNameKey, rcpItemKey } from '../lib/rcpMatch';
 import { patchSavedMenu, bomRowsFromForm } from '../lib/qcrdPatch.mjs';
@@ -8,6 +8,7 @@ import { stockUnitOf, suggestUseUnit } from '../lib/unitFromName.mjs';
 import { nudgeModal } from '../lib/modalNudge';
 import { RecostDialog, FoodCost, CostDelta } from './MenuRecost';
 import { exportMenusToExcel } from '../lib/qcrdMenuExport';
+import HumlaiMenuMap from './HumlaiMenuMap';
 import { dateLabel } from '../lib/thaiDate';
 
 /*
@@ -71,6 +72,7 @@ export default function QcRdMenu() {
   const [groupModal, setGroupModal] = useState(false);
   const [recostModal, setRecostModal] = useState(false);
   const [exporting, setExporting] = useState(false);   // ปุ่ม "ส่งออก Excel" (ดู lib/qcrdMenuExport.js)   // ปุ่ม "คำนวณต้นทุนใหม่" (ดู MenuRecost.jsx)
+  const [hlMapModal, setHlMapModal] = useState(false); // ผูกเมนู HumLai (HL:…) กับเมนู QC/RD (ดู HumlaiMenuMap)
   const [srcModal, setSrcModal] = useState(false);   // ตัวเลือกเมนูจากฐานอื่น (ดู MenuSourcePicker)
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -785,6 +787,11 @@ export default function QcRdMenu() {
                 <Copy size={14} /> คัดลอกสูตร POS ลงฐาน ({rcpCandidates.length.toLocaleString()})
               </button>
             )}
+            <button onClick={() => setHlMapModal(true)}
+              title="เลือกว่าเมนูของ HumLaiPOS (สาขา UHC) แต่ละตัวคือเมนูไหนของ QC/RD — รายงานจะได้ต้นทุน/หมวดแทนรหัส HL:…"
+              className="inline-flex items-center gap-2 bg-white hover:bg-indigo-50 text-indigo-600 border border-indigo-200 font-semibold text-xs px-4 py-2 rounded-xl transition-all">
+              <Link2 size={14} /> ผูกเมนู HumLai
+            </button>
             <button onClick={() => setSrcModal(true)} disabled={degraded} title={degraded ? LOCK_HINT : 'ดึงเมนูจากฐาน Aoringo / HumlaiPOS / NaraiPos'}
               className="inline-flex items-center gap-2 bg-white hover:bg-indigo-50 disabled:bg-slate-100 disabled:text-slate-400 text-indigo-600 border border-indigo-200 font-semibold text-xs px-4 py-2 rounded-xl transition-all">
               <Database size={14} /> เพิ่มจากฐานข้อมูล
@@ -1372,6 +1379,7 @@ export default function QcRdMenu() {
           }} />
       )}
 
+      {hlMapModal && <HumlaiMenuMap menus={menus} onClose={() => setHlMapModal(false)} />}
       {srcModal && (
         <MenuSourcePicker
           existing={existingCodes}
