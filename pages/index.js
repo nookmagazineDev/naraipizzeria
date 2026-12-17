@@ -812,6 +812,10 @@ export default function App() {
   // บันทึกการเตรียม/ทิ้งจากหลังบ้าน HumLai (ไม่ใช่บิล) — ต่อท้ายเฉพาะหน้ารายละเอียดรายการ ไม่ปนยอดขาย/ต้นทุนหน้าอื่น
   const [humlaiLogRaw, setHumlaiLogRaw] = useState([]);
   const [humlaiLogNote, setHumlaiLogNote] = useState('');
+  // บิล HumLai ที่ยกเลิกแล้ว (แสดงขีดฆ่าในรายงานยอดการขาย/รายละเอียดรายการ ไม่นับยอด) — ดู pages/api/humlai-voided.js
+  const [humlaiVoidBills, setHumlaiVoidBills] = useState([]);
+  const [humlaiVoidItems, setHumlaiVoidItems] = useState([]);
+  const [humlaiVoidNote, setHumlaiVoidNote] = useState('');
   const [costMap, setCostMap] = useState({});
   const [menuGroupMap, setMenuGroupMap] = useState({});  // itemCode -> ชื่อหมวดหมู่เมนู
   const [loading, setLoading] = useState(false);
@@ -995,6 +999,14 @@ export default function App() {
         .then(r => (r.ok ? r.json() : { data: [], humlai: { ok: false, error: `HTTP ${r.status}` } }))
         .catch(e => ({ data: [], humlai: { ok: false, error: String(e?.message || e) } }));
 
+      // บิล HumLai ที่ยกเลิก — คำขอเดียวทั้งช่วง แยกจากยอดขาย ดึงไม่ได้ไม่กระทบยอดขาย
+      setHumlaiVoidBills([]);
+      setHumlaiVoidItems([]);
+      setHumlaiVoidNote('');
+      const voidPromise = fetch(`/api/humlai-voided?start=${startDate}&end=${endDate}${outletParam}`)
+        .then(r => (r.ok ? r.json() : { bills: [], items: [], humlai: { ok: false, error: `HTTP ${r.status}` } }))
+        .catch(e => ({ bills: [], items: [], humlai: { ok: false, error: String(e?.message || e) } }));
+
       const extraPromise = fetch(`/api/extra-orders`)
         .then(r => r.ok ? r.json() : { sales: [], details: [] })
         .catch(() => ({ sales: [], details: [] }));
@@ -1113,6 +1125,11 @@ export default function App() {
       const prepWaste = await prepWastePromise;
       setHumlaiLogRaw((Array.isArray(prepWaste.data) ? prepWaste.data : []).filter(keepOutlet));
       setHumlaiLogNote(prepWaste.humlai && !prepWaste.humlai.ok && !prepWaste.humlai.skipped ? (prepWaste.humlai.error || 'ดึงไม่ได้') : '');
+      const voided = await voidPromise;
+      const voidKeep = r => keepOutlet(r) && inOpenRange(r);
+      setHumlaiVoidBills((Array.isArray(voided.bills) ? voided.bills : []).filter(voidKeep));
+      setHumlaiVoidItems((Array.isArray(voided.items) ? voided.items : []).filter(voidKeep));
+      setHumlaiVoidNote(voided.humlai && !voided.humlai.ok && !voided.humlai.skipped ? (voided.humlai.error || 'ดึงไม่ได้') : '');
       setExcludedRaw(excludedDetails);
       setCostMap(costJson);
       setMenuGroupMap(await menuGroupPromise);
@@ -1263,11 +1280,28 @@ export default function App() {
     });
   }, [salesRaw, salesCostMap, checkWaiterMap, checkVoidMap]);
 
+  // ตารางรายงานยอดการขาย = บิลปกติ + บิล HumLai ที่ยกเลิก (billVoided — แสดงขีดฆ่า ไม่นับในการ์ดสรุป)
+  // ชุดนี้ใช้เฉพาะตารางหน้านี้ ส่วนอื่น (ยอดรายวัน แดชบอร์ด ฯลฯ) ยังอ่าน salesWithCost ที่ไม่มีบิลยกเลิก
+  const salesTableRows = useMemo(() => {
+    if (!humlaiVoidBills.length) return salesWithCost;
+    const itemCount = {};
+    humlaiVoidItems.forEach(r => { const k = String(r.chkCheckID); itemCount[k] = (itemCount[k] || 0) + 1; });
+    return salesWithCost.concat(humlaiVoidBills.map(row => {
+      const amt = parseFloat(row.amount || 0);
+      const vatVal = parseFloat(row.vat || 0);
+      return {
+        ...row, vat: vatVal, beforeVat: amt - vatVal, billCost: 0,
+        voidCount: itemCount[String(row.checkID)] || 0,
+        voidTypes: [row.voidReason, row.voidedBy && `โดย ${row.voidedBy}`].filter(Boolean).join(' · '),
+      };
+    }));
+  }, [salesWithCost, humlaiVoidBills, humlaiVoidItems]);
+
   // Processed Data
   const filteredSales = useMemo(() => {
-    const d = applyFilters(salesWithCost, SALES_COLUMNS, salesSearch, salesColF, selectedOutlet);
+    const d = applyFilters(salesTableRows, SALES_COLUMNS, salesSearch, salesColF, selectedOutlet);
     return sortArray(d, salesSort.col, salesSort.asc);
-  }, [salesWithCost, salesSearch, salesColF, selectedOutlet, salesSort]);
+  }, [salesTableRows, salesSearch, salesColF, selectedOutlet, salesSort]);
 
   // Enrich detail rows with unit cost & line cost (ต้นทุน/หน่วย, ต้นทุนรวม)
   // หาชื่อหมวดจาก itemCode (เผื่อรหัสมี/ไม่มีศูนย์นำหน้า)
@@ -1286,7 +1320,7 @@ export default function App() {
     detailAllRaw.forEach(r => {
       if (r.prtOrdTime && String(r.chkCheckID ?? '').trim() && !billTime[billKey(r)]) billTime[billKey(r)] = r.prtOrdTime;
     });
-    return detailAllRaw.concat(humlaiLogRaw).map(r => {
+    return detailAllRaw.concat(humlaiLogRaw, humlaiVoidItems).map(r => {
       // บันทึกทิ้งของ HumLai มีมูลค่าที่คิดไว้ตอนบันทึก (logValue) → ใช้เป็นต้นทุนรวมตรง ๆ
       const logQty = parseFloat(r.quantity) || 0;
       const unitCost = r.logValue != null && logQty ? r.logValue / logQty : (costMap[r.itemCode] ?? 0);
@@ -1297,7 +1331,7 @@ export default function App() {
       return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode, r),
         _kindKey: kind, _kind: DETAIL_KIND_LABEL[kind] };
     });
-  }, [detailAllRaw, humlaiLogRaw, costMap, menuGroupMap]);
+  }, [detailAllRaw, humlaiLogRaw, humlaiVoidItems, costMap, menuGroupMap]);
 
   // แถวตามตัวกรองทั้งหมด + ช่วงเวลา (ยังไม่แยกประเภท) — ใช้ทั้งการ์ดสรุปและตาราง
   const detailScoped = useMemo(() => {
@@ -1947,9 +1981,11 @@ export default function App() {
     if (!filteredSales.length) {
       return { totalRevenue: 0, totalBeforeVat: 0, totalCost: 0, totalProfit: 0, totalVat: 0 };
     }
-    const filteredCheckIDs = new Set(filteredSales.map(r => String(r.checkID)));
-    const totalRevenue = filteredSales.reduce((sum, r) => sum + (parseFloat(r.billTotal) || 0), 0);
-    const totalVat = filteredSales.reduce((sum, r) => sum + (parseFloat(r.vat || r.Vat || 0) || 0), 0);
+    // บิลที่ยกเลิกทั้งบิล (billVoided) อยู่ในตารางให้เห็นเท่านั้น ไม่นับยอด
+    const counted = filteredSales.filter(r => !r.billVoided);
+    const filteredCheckIDs = new Set(counted.map(r => String(r.checkID)));
+    const totalRevenue = counted.reduce((sum, r) => sum + (parseFloat(r.billTotal) || 0), 0);
+    const totalVat = counted.reduce((sum, r) => sum + (parseFloat(r.vat || r.Vat || 0) || 0), 0);
     const totalCost = detailRaw.reduce((sum, r) => {
       if (r.void || !r.chkCheckID) return sum;
       if (isPrepKgItem(r.itemCode)) return sum;   // แยกต้นทุนโต๊ะเตรียม(กก) ออกจากกำไร
@@ -2283,7 +2319,9 @@ export default function App() {
           const t = r.prtOrdTime || r.postTime || r.startTime;
           val = t ? String(t).slice(0, 10) : '';
         } else if (c.key === 'void') {
-          val = val ? 'ยกเลิก' : 'ปกติ';
+          val = val ? (r.billVoided ? `ยกเลิกทั้งบิล${r.voidType ? ' — ' + r.voidType : ''}` : 'ยกเลิก') : 'ปกติ';
+        } else if (c.key === 'voidCount' && r.billVoided) {
+          val = `ยกเลิกทั้งบิล (ไม่นับยอด)${r.voidTypes ? ' — ' + r.voidTypes : ''}${r.voidTime ? ' · ' + r.voidTime : ''}`;
         }
         obj[c.label] = val ?? '';
       });
@@ -2391,9 +2429,9 @@ export default function App() {
       ]);
     });
 
-    const totalQty = rows.reduce((s, r) => s + (parseFloat(r.quantity) || 0), 0);
-    const totalGross = rows.reduce((s, r) => s + (parseFloat(r.grossPrice) || 0), 0);
-    const totalVat = rows.reduce((s, r) => s + (parseFloat(r.tax) || 0), 0);
+    const totalQty = rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.quantity) || 0), 0);
+    const totalGross = rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.grossPrice) || 0), 0);
+    const totalVat = rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.tax) || 0), 0);
     const totalCost = rows.reduce((s, r) => r.void ? s : s + ((costMap[r.itemCode] ?? 0) * (parseFloat(r.quantity) || 0)), 0);
     aoa.push([]);
     aoa.push(['ยอดรวมทั้งหมด', '', r2(totalQty), '', r2(totalGross), r2(totalVat), r2(totalGross + totalVat), r2(totalCost)]);
@@ -2462,6 +2500,13 @@ export default function App() {
     const checkID = row.checkID;
     const date = dateFromRow(row);
     setModal({ open: true, checkID, rows: [], loading: true, error: '' });
+
+    // บิล HumLai ที่ยกเลิก — รายการอยู่ในชุดบิลยกเลิก (void ทุกแถว) ไม่ได้อยู่ใน detailRaw
+    if (row.billVoided) {
+      const rows = humlaiVoidItems.filter(r => String(r.chkCheckID) === String(checkID));
+      setModal({ open: true, checkID, rows, loading: false, error: rows.length ? '' : 'ไม่พบรายการของบิลที่ยกเลิกนี้' });
+      return;
+    }
     
     // Check locally in detailRaw first
     const localMatched = detailRaw.filter(r => String(r.chkCheckID) === String(checkID));
@@ -3572,7 +3617,14 @@ export default function App() {
                       <h3 className="text-sm font-bold text-slate-800">ตารางรายการขาย</h3>
                       <p className="text-xs text-slate-400 mt-0.5">
                         {loaded ? `พบบันทึกธุรกรรมบิล ${filteredSales.length.toLocaleString('th-TH')} รายการ` : 'รอผลลัพธ์การโหลดข้อมูล'}
+                        {loaded && (() => {
+                          const n = filteredSales.filter(r => r.billVoided).length;
+                          return n > 0 ? <span className="text-rose-600 font-semibold"> · รวมบิลที่ยกเลิก {n.toLocaleString('th-TH')} บิล (ขีดฆ่า ไม่นับยอด)</span> : null;
+                        })()}
                       </p>
+                      {humlaiVoidNote && (
+                        <p className="text-[11px] text-amber-700 mt-1">⚠️ ดึงบิล HumLai ที่ยกเลิกไม่ได้ ({humlaiVoidNote}) — ตารางยังแสดงยอดขายตามปกติ</p>
+                      )}
                     </div>
                     {loaded && (
                       <div className="relative w-full sm:w-64">
@@ -3628,7 +3680,7 @@ export default function App() {
                                       setSalesColF(prev => ({ ...prev, [c.key]: val }));
                                       setSalesPage(1);
                                     }}
-                                    dataset={salesWithCost}
+                                    dataset={salesTableRows}
                                     getValFn={getColFilterValue}
                                   />
                                 </th>
@@ -3647,7 +3699,7 @@ export default function App() {
                               </tr>
                             ) : (
                               filteredSales.slice((salesPage - 1) * PAGE_SIZE, salesPage * PAGE_SIZE).map((row, i) => (
-                                <tr key={i} className={`transition-colors ${row.voidCount > 0 ? 'bg-rose-50 hover:bg-rose-100/70' : 'hover:bg-slate-50/50'}`}>
+                                <tr key={i} className={`transition-colors ${row.billVoided ? 'bill-voided bg-rose-50/70 hover:bg-rose-100/70 text-slate-400' : row.voidCount > 0 ? 'bg-rose-50 hover:bg-rose-100/70' : 'hover:bg-slate-50/50'}`}>
                                   <td className={`px-4 py-2.5 ${row.voidCount > 0 ? 'border-l-4 border-rose-500' : ''}`}>
                                     <button
                                       onClick={() => openDetail(row)}
@@ -3688,7 +3740,16 @@ export default function App() {
                                   <td className="px-4 py-2.5 max-w-[200px] truncate text-slate-500" title={row.checkDesc}>{row.checkDesc || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap font-mono text-slate-400">{row.orderID || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
-                                    {row.voidCount > 0 ? (
+                                    {row.billVoided ? (
+                                      <div className="flex flex-col gap-0.5 no-strike">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-600 text-white w-fit">
+                                          <XCircle size={11} />
+                                          <span>ยกเลิกทั้งบิล · ไม่นับยอด</span>
+                                        </span>
+                                        {row.voidReason && <span className="text-[10px] text-rose-700 font-medium max-w-[260px] whitespace-normal">{row.voidReason}</span>}
+                                        <span className="text-[10px] text-slate-500">{[row.voidedBy && `โดย ${row.voidedBy}`, row.voidTime].filter(Boolean).join(' · ')}</span>
+                                      </div>
+                                    ) : row.voidCount > 0 ? (
                                       <div className="flex flex-col gap-0.5">
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 w-fit">
                                           <XCircle size={11} />
@@ -3918,10 +3979,15 @@ export default function App() {
                                   <td className="px-4 py-2.5 whitespace-nowrap text-slate-400">{row.prtOrdTime || '-'}</td>
                                   <td className="px-4 py-2.5 whitespace-nowrap">
                                     {isVoided ? (
-                                      <span className="flex items-center gap-1 text-rose-600 font-semibold">
-                                        <XCircle size={14} />
-                                        <span>ยกเลิก</span>
-                                      </span>
+                                      <div className={`flex flex-col gap-0.5 ${row.billVoided ? 'no-strike' : ''}`}>
+                                        <span className="flex items-center gap-1 text-rose-600 font-semibold">
+                                          <XCircle size={14} />
+                                          <span>{row.billVoided ? 'ยกเลิกทั้งบิล' : 'ยกเลิก'}</span>
+                                        </span>
+                                        {row.billVoided && row.voidType && (
+                                          <span className="text-[10px] text-rose-700 max-w-[260px] whitespace-normal">{row.voidType}</span>
+                                        )}
+                                      </div>
                                     ) : (
                                       <span className="flex items-center gap-1 text-emerald-600 font-semibold">
                                         <CheckCircle size={14} />
@@ -4925,9 +4991,10 @@ export default function App() {
                     </tbody>
                     <tfoot>
                       {(() => {
-                        const totalQty = modal.rows.reduce((s, r) => s + (parseFloat(r.quantity) || 0), 0);
-                        const totalGross = modal.rows.reduce((s, r) => s + (parseFloat(r.grossPrice) || 0), 0);
-                        const totalVat = modal.rows.reduce((s, r) => s + (parseFloat(r.tax) || 0), 0);
+                        const totalQty = modal.rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.quantity) || 0), 0);
+                        // บิล HumLai ที่ยกเลิกทั้งบิล (billVoided) — แถวรวมเป็น 0 รายการยังแสดงขีดฆ่าให้เห็น
+                        const totalGross = modal.rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.grossPrice) || 0), 0);
+                        const totalVat = modal.rows.reduce((s, r) => s + (r.billVoided ? 0 : parseFloat(r.tax) || 0), 0);
                         const totalCombined = totalGross + totalVat;
                         const totalCost = modal.rows.reduce((sum, r) => {
                           if (r.void) return sum;

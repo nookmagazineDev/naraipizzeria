@@ -42,6 +42,17 @@ tr.row-void td:nth-child(5) {
   opacity: 1;
 }
 
+/* บิล HumLai ที่ยกเลิกทั้งบิล — รายงานยอดการขาย: ขีดฆ่าทั้งแถว ยกเว้นปุ่มดูบิลกับช่องที่บอกสาเหตุ */
+tr.bill-voided td {
+  text-decoration: line-through;
+}
+tr.bill-voided td:first-child,
+tr.bill-voided td:has(.no-strike),
+tr.row-void td:has(.no-strike) {
+  text-decoration: none;
+  opacity: 1;
+}
+
 /* ===== ล็อก header + คอลัมน์แรกของตาราง (ทุกหน้า) ===== */
 .lock-table thead th {
   position: sticky;
