@@ -1271,9 +1271,10 @@ export default function App() {
 
   // Enrich detail rows with unit cost & line cost (ต้นทุน/หน่วย, ต้นทุนรวม)
   // หาชื่อหมวดจาก itemCode (เผื่อรหัสมี/ไม่มีศูนย์นำหน้า)
-  const groupOf = (code) => {
+  // row = แถวขาย (ถ้ามี) — รหัสที่ไม่มีหมวดฝั่ง QC/RD (เมนู HumLai ที่ยังไม่ผูก HL:…) ใช้หมวดจาก HumLaiPOS แทน
+  const groupOf = (code, row) => {
     const c = String(code ?? '').trim();
-    return menuGroupMap[c] ?? menuGroupMap[c.replace(/^0+/, '')] ?? '';
+    return menuGroupMap[c] || menuGroupMap[c.replace(/^0+/, '')] || (row && row.hlCategory) || '';
   };
 
   // แถวที่ POS ไม่ได้ใส่เวลาสั่ง (เช่น ส่วนลด, ไอเทมโต๊ะ 500) ทำให้ช่องวันที่/เวลาสั่งว่าง —
@@ -1293,7 +1294,7 @@ export default function App() {
         || (String(r.chkCheckID ?? '').trim() && billTime[billKey(r)])
         || r.postTime || r.startTime || '';
       const kind = detailKind(r);
-      return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode),
+      return { ...r, prtOrdTime, unitCost, lineCost: unitCost * (parseFloat(r.quantity) || 0), menuGroup: groupOf(r.itemCode, r),
         _kindKey: kind, _kind: DETAIL_KIND_LABEL[kind] };
     });
   }, [detailAllRaw, humlaiLogRaw, costMap, menuGroupMap]);
@@ -2052,7 +2053,7 @@ export default function App() {
       const cost = unitCost * qty;
 
       if (!grouped[code]) {
-        grouped[code] = { itemCode: code, nameThai: name, menuGroup: groupOf(code), nameEng, totalQty: 0, totalGross: 0, totalCost: 0, t600Qty: 0 };
+        grouped[code] = { itemCode: code, nameThai: name, menuGroup: groupOf(code, r), nameEng, totalQty: 0, totalGross: 0, totalCost: 0, t600Qty: 0 };
       }
       grouped[code].totalQty += qty;
       grouped[code].totalGross += gross;
