@@ -1360,9 +1360,18 @@ export default function App() {
     return sortArray(d, detailSort.col, detailSort.asc);
   }, [detailScoped, detailKindSel, detailSort]);
 
+  // บันทึกการเตรียมจากหลังบ้าน HumLai (สาขาที่ใช้ HumLai เช่น UHC) — นับเข้า "ต้นทุนโต๊ะเตรียม(กก)" ด้วย
+  // สาขา NaraiPos คีย์วัตถุดิบโต๊ะเตรียมเป็น กก. (PREP_KG_ITEMS) ส่วน HumLai บันทึกเป็นสูตร/หม้อ/ชุด ตามหน่วยของรายการนั้น
+  // ต้นทุน = logValue (ถ้า HumLai คิดไว้ตอนบันทึก) ไม่งั้น จำนวน × ต้นทุนต่อหน่วยของ SourceCode ใน QC/RD
+  // จำนวนไม่รวมเข้า "กก." (หน่วยไม่เหมือนกัน) — นับแยกเป็นจำนวนบันทึก
+  const humlaiPrepRows = useMemo(() => humlaiLogRaw.filter(r => r.kitchenLog === 'prep' && !r.void), [humlaiLogRaw]);
+  const humlaiPrepCost = r => (r.logValue != null
+    ? (parseFloat(r.logValue) || 0)
+    : (costMap[r.itemCode] ?? 0) * (parseFloat(r.quantity) || 0));
+
   const dailyCostSplitMap = useMemo(() => {
     const map = {};
-    if (!detailRaw.length || !costMap || !salesRaw.length) return map;
+    if (!costMap || (!salesRaw.length && !humlaiPrepRows.length)) return map;
 
     // Map checkID -> tableID
     const checkTableIDMap = {};
@@ -1394,8 +1403,14 @@ export default function App() {
         map[key].dineInCost += cost;
       }
     });
+    // บันทึกการเตรียมของ HumLai → ต้นทุนโต๊ะเตรียมของวัน/สาขานั้น
+    humlaiPrepRows.forEach(r => {
+      const key = `${dateFromRow(r)}_${r.outletID}`;
+      if (!map[key]) map[key] = { dineInCost: 0, takeHomeCost: 0, deliveryCost: 0, prepCost: 0 };
+      map[key].prepCost += humlaiPrepCost(r);
+    });
     return map;
-  }, [detailRaw, costMap, salesRaw]);
+  }, [detailRaw, costMap, salesRaw, humlaiPrepRows]);
 
   // ค่าธรรมเนียม 2.5% (ไอเทม 101119) ต่อบิล — ยอดก่อน VAT (grossPrice ของรายการ)
   // ใช้แยกออกจากยอดขาย Dine-in/Take-Home/Delivery ไปแสดงในคอลัมน์ "ค่าธรรมเนียม 2.5%"
@@ -1791,11 +1806,16 @@ export default function App() {
       if (isPrepKgItem(r.itemCode)) sumPrepCost += c;
       else sumCost += c;
     });
+    // บันทึกการเตรียมของ HumLai (ไม่อยู่ในต้นทุนที่คิดกำไร เหมือนโต๊ะเตรียมของ NaraiPos)
+    humlaiPrepRows.forEach(r => {
+      if (selectedOutlet && String(r.outletID) !== String(selectedOutlet)) return;
+      sumPrepCost += humlaiPrepCost(r);
+    });
 
     const sumProfit = sumBeforeVat - sumCost;
 
     return { count, memberCount, sumAmount, sumBill, sumVat, sumBeforeVat, sumCover, avgBill, sumCost, sumPrepCost, sumProfit };
-  }, [salesRaw, detailRaw, selectedOutlet, costMap]);
+  }, [salesRaw, detailRaw, selectedOutlet, costMap, humlaiPrepRows]);
 
   // ตัวเลขของ "ทุกการ์ดแดชบอร์ด" แยกตามสาขา — ใช้ทั้งใน modal จำนวนบิลและปุ่มส่งออก Excel ของทุกการ์ด
   // เคารพตัวกรองสาขาที่เลือกอยู่ และใช้ชุดข้อมูล/กติกาเดียวกับ stats เป๊ะ (แถวรวมท้ายตารางจึงตรงกับหน้าการ์ด)
@@ -1828,6 +1848,11 @@ export default function App() {
       if (isPrepKgItem(r.itemCode)) { x.prepCost += c; x.prepQty += qty; }
       else x.cost += c;
       if (COVER_ITEMS.indexOf(parseInt(r.itemCode)) >= 0) x.covers += qty;
+    });
+
+    // บันทึกการเตรียมของ HumLai: ต้นทุนเข้าต้นทุนโต๊ะเตรียม · จำนวนไม่รวมเข้า กก. (หน่วยเป็นสูตร/หม้อ)
+    pick(humlaiPrepRows).forEach(r => {
+      rowOf(r.outletID).prepCost += humlaiPrepCost(r);
     });
 
     pick(excludedRaw).forEach(r => {
@@ -1863,7 +1888,7 @@ export default function App() {
       rows: raws.map(derive).sort((a, b) => b.beforeVat - a.beforeVat),
       total: derive(totalRaw),
     };
-  }, [salesRaw, detailRaw, excludedRaw, selectedOutlet, costMap]);
+  }, [salesRaw, detailRaw, excludedRaw, selectedOutlet, costMap, humlaiPrepRows]);
 
   // การ์ด "จำนวนบิลทั้งหมด" กดแล้วดูได้ว่าสาขาไหนกี่บิล และมีบิลสมาชิกกี่ใบ (เรียงบิลมาก→น้อย)
   const billBranchBreakdown = useMemo(
@@ -1898,7 +1923,22 @@ export default function App() {
     return Object.values(grouped).filter(g => g.totalCost > 0).sort((a, b) => b.totalCost - a.totalCost);
   }, [detailRaw, selectedOutlet, costMap]);
 
-  // Breakdown ต้นทุนโต๊ะเตรียม(กก) — ไอเทมวัตถุดิบ (กก)
+  // รวมบันทึกการเตรียมของ HumLai เข้ากลุ่มรายไอเทม (แยกตามรหัส + ชื่อพร้อมหน่วย — หน่วยต่างกันไม่รวมกัน)
+  const addHumlaiPrep = (grouped, rows) => {
+    rows.forEach(r => {
+      const code = String(r.itemCode || '');
+      const key = `hl|${code}|${r.nameThai || ''}`;
+      const qty = parseFloat(r.quantity) || 0;
+      if (!grouped[key]) grouped[key] = { itemCode: code, name: `${r.nameThai || '-'} · HumLai`, unitCost: 0, qty: 0, totalCost: 0, humlai: true, logs: 0 };
+      const g = grouped[key];
+      g.qty += qty;
+      g.logs += 1;
+      g.totalCost += humlaiPrepCost(r);
+      g.unitCost = g.qty ? g.totalCost / g.qty : (costMap[code] ?? 0);
+    });
+  };
+
+  // Breakdown ต้นทุนโต๊ะเตรียม(กก) — ไอเทมวัตถุดิบ (กก) + บันทึกการเตรียมของ HumLai
   const prepBreakdown = useMemo(() => {
     const details = selectedOutlet
       ? detailRaw.filter(r => String(r.outletID) === String(selectedOutlet))
@@ -1914,13 +1954,16 @@ export default function App() {
       grouped[code].qty += qty;
       grouped[code].totalCost += unitCost * qty;
     });
+    addHumlaiPrep(grouped, selectedOutlet ? humlaiPrepRows.filter(r => String(r.outletID) === String(selectedOutlet)) : humlaiPrepRows);
     return Object.values(grouped).sort((a, b) => b.totalCost - a.totalCost);
-  }, [detailRaw, selectedOutlet, costMap]);
+  }, [detailRaw, selectedOutlet, costMap, humlaiPrepRows]);
 
+  // จำนวน กก. นับเฉพาะวัตถุดิบโต๊ะเตรียมของ NaraiPos — บันทึก HumLai หน่วยเป็นสูตร/หม้อ นับแยกเป็นจำนวนบันทึก
   const prepStats = useMemo(() => ({
-    totalQty: prepBreakdown.reduce((s, c) => s + c.qty, 0),
+    totalQty: prepBreakdown.reduce((s, c) => s + (c.humlai ? 0 : c.qty), 0),
     totalCost: prepBreakdown.reduce((s, c) => s + c.totalCost, 0),
     lines: prepBreakdown.length,
+    humlaiLogs: prepBreakdown.reduce((s, c) => s + (c.humlai ? c.logs : 0), 0),
   }), [prepBreakdown]);
 
   // รายละเอียดต้นทุนต่อ "วัน+สาขา" (ใช้ตอนกดเซลล์ในตารางรายวัน) — type: 'cost' (หลัก) หรือ 'prep'
@@ -1940,14 +1983,17 @@ export default function App() {
       grouped[code].qty += qty;
       grouped[code].totalCost += unitCost * qty;
     });
+    if (type === 'prep') {
+      addHumlaiPrep(grouped, humlaiPrepRows.filter(r => dateFromRow(r) === date && String(r.outletID) === String(outletID)));
+    }
     let rows = Object.values(grouped).sort((a, b) => b.totalCost - a.totalCost);
     if (type === 'cost') rows = rows.filter(g => g.totalCost > 0);
     return {
       rows,
       totalCost: rows.reduce((s, c) => s + c.totalCost, 0),
-      totalQty: rows.reduce((s, c) => s + c.qty, 0),
+      totalQty: rows.reduce((s, c) => s + (c.humlai ? 0 : c.qty), 0),
     };
-  }, [dailyCostModal, detailRaw, costMap]);
+  }, [dailyCostModal, detailRaw, costMap, humlaiPrepRows]);
 
   // Breakdown รายการโต๊ะ 500/600 ที่ไม่ถูกนำมาคำนวณ (แยกตามโต๊ะ + ไอเทม)
   const excludedBreakdown = useMemo(() => {
@@ -2279,7 +2325,7 @@ export default function App() {
     ]));
     aoa.push([
       ...(withReason ? [''] : []), '', 'รวมทั้งหมด',
-      r2(list.reduce((t, c) => t + c.qty, 0)), '', r2(list.reduce((t, c) => t + c.totalCost, 0)),
+      r2(list.reduce((t, c) => t + (c.humlai ? 0 : c.qty), 0)), '', r2(list.reduce((t, c) => t + c.totalCost, 0)),   // บันทึก HumLai หน่วยไม่ใช่ กก. ไม่รวมจำนวน
     ]);
     return aoa;
   };
@@ -3169,7 +3215,7 @@ export default function App() {
                         <div className="space-y-1">
                           <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">ต้นทุนโต๊ะเตรียม(กก)</span>
                           <h3 className="text-lg font-bold text-orange-500 truncate">{dashMoney(stats.sumPrepCost)}</h3>
-                          <p className="text-[10px] text-orange-500 font-semibold">{fmtNum(prepStats.totalQty)} กก. • คลิกดู →</p>
+                          <p className="text-[10px] text-orange-500 font-semibold">{fmtNum(prepStats.totalQty)} กก.{prepStats.humlaiLogs > 0 && ` + HumLai ${fmtNum(prepStats.humlaiLogs)} บันทึก`} • คลิกดู →</p>
                         </div>
                         <div className="flex flex-col items-center gap-1.5 flex-shrink-0">
                           <div className="w-10 h-10 rounded-xl bg-orange-50 flex items-center justify-center text-orange-500">
@@ -4757,7 +4803,7 @@ export default function App() {
                   <span>ต้นทุนโต๊ะเตรียม(กก)</span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  {selectedOutlet ? `สาขา ${outletLabel(selectedOutlet)}` : 'ทุกสาขา'} • {prepStats.lines.toLocaleString('th-TH')} รายการ • {fmtNum(prepStats.totalQty)} กก.
+                  {selectedOutlet ? `สาขา ${outletLabel(selectedOutlet)}` : 'ทุกสาขา'} • {prepStats.lines.toLocaleString('th-TH')} รายการ • {fmtNum(prepStats.totalQty)} กก.{prepStats.humlaiLogs > 0 && ` + บันทึกการเตรียม HumLai ${fmtNum(prepStats.humlaiLogs)} ครั้ง (หน่วยตามรายการ)`}
                 </p>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">
@@ -4777,7 +4823,7 @@ export default function App() {
               {prepBreakdown.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-20 text-slate-400">
                   <HelpCircle size={48} className="text-slate-300 mb-4 stroke-[1.5]" />
-                  <p className="text-sm">ไม่มีรายการวัตถุดิบโต๊ะเตรียม(กก) ในช่วงที่เลือก</p>
+                  <p className="text-sm">ไม่มีรายการวัตถุดิบโต๊ะเตรียม(กก) หรือบันทึกการเตรียมของ HumLai ในช่วงที่เลือก</p>
                 </div>
               ) : (
                 <div className="overflow-auto max-h-[55vh] border border-slate-100 rounded-xl">
@@ -4795,16 +4841,19 @@ export default function App() {
                       {prepBreakdown.map((c, i) => (
                         <tr key={i} className="hover:bg-slate-50/50">
                           <td className="px-4 py-2.5 font-mono text-slate-500">{c.itemCode}</td>
-                          <td className="px-4 py-2.5 font-semibold text-slate-800">{c.name}</td>
+                          <td className="px-4 py-2.5 font-semibold text-slate-800">
+                            {c.name}
+                            {c.humlai && <span className="ml-2 text-[10px] font-normal text-slate-400">{fmtNum(c.logs)} บันทึก</span>}
+                          </td>
                           <td className="px-4 py-2.5 text-right font-mono">{fmtNum(c.qty)}</td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-500">{fmtMoney(c.unitCost)}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-orange-600 font-bold">{fmtMoney(c.totalCost)}</td>
+                          <td className={`px-4 py-2.5 text-right font-mono font-bold ${c.humlai && c.totalCost === 0 ? 'text-slate-300' : 'text-orange-600'}`} title={c.humlai && c.totalCost === 0 ? 'ยังไม่มีต้นทุนของรหัสนี้ใน QC/RD' : undefined}>{fmtMoney(c.totalCost)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot>
                       <tr className="bg-orange-50 border-t-2 border-orange-500 font-bold text-slate-800 sticky bottom-0">
-                        <td className="px-4 py-3" colSpan={2}>รวมทั้งหมด</td>
+                        <td className="px-4 py-3" colSpan={2}>รวมทั้งหมด{prepStats.humlaiLogs > 0 && <span className="ml-1 text-[10px] font-normal text-slate-500">(จำนวนรวมเฉพาะ กก. — บันทึก HumLai หน่วยตามรายการ)</span>}</td>
                         <td className="px-4 py-3 text-right font-mono">{fmtNum(prepStats.totalQty)}</td>
                         <td />
                         <td className="px-4 py-3 text-right font-mono text-orange-700">{fmtMoney(prepStats.totalCost)}</td>
