@@ -86,6 +86,7 @@ import { EXCLUDE_TABLES, EXCLUDE_TABLE_NAME, lumpSumBillChecker, applyVoucher1 }
 import { detailKind, DETAIL_KIND_LABEL, hhmmOf, inTimeRange } from '../lib/prepWasteReport';
 import {
   OPEN_DATE_BUFFER_DAYS, addDaysStr, dateFromRow, fetchChunkJson, getChunks, normalizeArray,
+  timeFromRow, timeWindowCheck, rangeLabel, TIME_MODES, TIME_ALL_DAY,
 } from '../lib/salesFetch';
 import { 
   ResponsiveContainer, 
@@ -805,6 +806,11 @@ export default function App() {
   // Date filters
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  // ช่วงเวลา (เวลาเปิดบิล) — 00:00–23:59 = ทั้งวันแบบเดิม · ดู timeWindowCheck ใน lib/salesFetch.js
+  const [timeFrom, setTimeFrom] = useState(TIME_ALL_DAY.from);
+  const [timeTo, setTimeTo] = useState(TIME_ALL_DAY.to);
+  const [timeMode, setTimeMode] = useState('range');
+  const [loadedLabel, setLoadedLabel] = useState('');   // ช่วงวัน+เวลาของข้อมูลที่ดึงมาแล้ว (หัวหน้าจอ)
   const [selectedOutlet, setSelectedOutlet] = useState('');
 
   // Datasets
@@ -947,6 +953,10 @@ export default function App() {
     }
     if (startDate > endDate) {
       setError('วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด');
+      return;
+    }
+    if (timeMode === 'range' && startDate === endDate && (timeFrom || TIME_ALL_DAY.from) > (timeTo || TIME_ALL_DAY.to)) {
+      setError('วันเดียวกัน เวลาเริ่มต้นต้องไม่มากกว่าเวลาสิ้นสุด (ถ้าต้องการข้ามเที่ยงคืนทุกวัน เลือก "เฉพาะช่วงเวลานี้ของทุกวัน")');
       return;
     }
 
@@ -1092,15 +1102,33 @@ export default function App() {
 
       // คัดเฉพาะแถวที่ "วันเปิดบิล" (startTime) อยู่ในช่วงที่เลือกจริง ๆ
       // (ตัดบิลส่วนเกินที่ดึงเผื่อมาจาก buffer ท้ายช่วงออก)
-      const inOpenRange = r => {
+      const inDateRange = r => {
         const d = dateFromRow(r);
         return d >= startDate && d <= endDate;
       };
+      // ช่วงเวลา: เทียบกับ "เวลาเปิดบิล" · เลือกทั้งวัน (00:00–23:59) = timeOk เป็น null กรองแค่วันแบบเดิม
+      const timeOk = timeWindowCheck({ start: startDate, end: endDate, from: timeFrom, to: timeTo, mode: timeMode });
+      const inOpenRange = !timeOk ? inDateRange
+        : r => inDateRange(r) && timeOk(dateFromRow(r), timeFromRow(r));
+      // รายการ (Ctrans/Orders) ต้องตามบิลของมัน — เวลาของรายการคือเวลาสั่ง ไม่ใช่เวลาเปิดบิล
+      // (บิลเปิด 11:50 สั่งเพิ่ม 12:10 ถ้าตัดที่ 12:00 รายการต้องอยู่กับบิล ไม่งั้นยอดบิลกับรายการไม่ตรงกัน)
+      // แถวที่ไม่มีบิล (เช่น โต๊ะ 500 เตรียมของ) ใช้เวลาของแถวเอง
+      const billKey = r => `${r.outletID ?? r.OutletID ?? ''}|${String(r.checkID ?? r.CheckID ?? r.chkCheckID ?? '').trim()}`;
+      const followBill = (bills) => {
+        if (!timeOk) return inOpenRange;
+        const byKey = new Map(bills.map(b => [billKey(b), b]));
+        return r => {
+          const b = String(r.chkCheckID ?? '').trim() ? byKey.get(billKey(r)) : null;
+          return inOpenRange(b || r);
+        };
+      };
       // นับแยกก่อนกรองรวม — ไว้เทียบว่า "หายตอนกรอง" หรือ "ไม่มีมาแต่แรก" และของใครหาย
-      const posKept = posSales.filter(inOpenRange).length;
-      const sheetKept = extraSales.filter(inOpenRange).length;
+      // นับตามวันอย่างเดียว: ตัดด้วยช่วงเวลาจนเหลือ 0 บิล ไม่ใช่อาการ "POS ไม่ส่งข้อมูล"
+      const posKept = posSales.filter(inDateRange).length;
+      const sheetKept = extraSales.filter(inDateRange).length;
+      const detailKeep = followBill(allSales);
       allSales = allSales.filter(inOpenRange);
-      allDetails = allDetails.filter(inOpenRange);
+      allDetails = allDetails.filter(detailKeep);
       setDataNote(salesSourceNote(posSales, posKept, sheetKept, startDate, endDate));
 
       setLoadProgress({
@@ -1132,18 +1160,20 @@ export default function App() {
       setDetailRaw(cleanDetails);
       setDetailAllRaw(allDetails);
       const prepWaste = await prepWastePromise;
-      setHumlaiLogRaw((Array.isArray(prepWaste.data) ? prepWaste.data : []).filter(keepOutlet));
+      setHumlaiLogRaw((Array.isArray(prepWaste.data) ? prepWaste.data : []).filter(r => keepOutlet(r) && (!timeOk || inOpenRange(r))));
       setHumlaiLogNote(prepWaste.humlai && !prepWaste.humlai.ok && !prepWaste.humlai.skipped ? (prepWaste.humlai.error || 'ดึงไม่ได้') : '');
       const voided = await voidPromise;
-      const voidKeep = r => keepOutlet(r) && inOpenRange(r);
-      setHumlaiVoidBills((Array.isArray(voided.bills) ? voided.bills : []).filter(voidKeep));
-      setHumlaiVoidItems((Array.isArray(voided.items) ? voided.items : []).filter(voidKeep));
+      const voidBills = Array.isArray(voided.bills) ? voided.bills : [];
+      const voidItemKeep = followBill(voidBills);
+      setHumlaiVoidBills(voidBills.filter(r => keepOutlet(r) && inOpenRange(r)));
+      setHumlaiVoidItems((Array.isArray(voided.items) ? voided.items : []).filter(r => keepOutlet(r) && voidItemKeep(r)));
       setHumlaiVoidNote(voided.humlai && !voided.humlai.ok && !voided.humlai.skipped ? (voided.humlai.error || 'ดึงไม่ได้') : '');
       setExcludedRaw(excludedDetails);
       setCostMap(costJson);
       setMenuGroupMap(await menuGroupPromise);
       setLoaded(true);
       setLoadedRange({ start: startDate, end: endDate });
+      setLoadedLabel(rangeLabel({ start: startDate, end: endDate, from: timeFrom, to: timeTo, mode: timeMode }));
 
       // Prepopulate branch comparison with top 3 outlets by sales
       const outletTotals = {};
@@ -2315,7 +2345,7 @@ export default function App() {
   // ปุ่มบนการ์ด = ชีทเดียวเฉพาะการ์ดนั้น · ปุ่มด้านบน = ชีทรวมทุกการ์ดในไฟล์เดียว
   const dashCardAoa = (card, rows, total) => {
     const aoa = [
-      [card.title, `${selectedOutlet ? `สาขา ${outletLabel(selectedOutlet)}` : 'ทุกสาขา'} • ${startDate} ถึง ${endDate}`],
+      [card.title, `${selectedOutlet ? `สาขา ${outletLabel(selectedOutlet)}` : 'ทุกสาขา'} • ${loadedLabel || `${startDate} ถึง ${endDate}`}`],
       [],
       ['สาขา', ...card.cols.map(c => c[0])],
     ];
@@ -2925,7 +2955,7 @@ export default function App() {
             {SALES_TABS.includes(activeTab) && (
             <div className="hidden sm:flex items-center gap-2 text-xs font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
               <Calendar size={14} />
-              <span>{loaded ? `${startDate} ถึง ${endDate}` : 'กรุณาค้นหาข้อมูล'}</span>
+              <span>{loaded ? (loadedLabel || `${startDate} ถึง ${endDate}`) : 'กรุณาค้นหาข้อมูล'}</span>
               {selectedOutlet && (
                 <>
                   <span className="text-slate-300">|</span>
@@ -3044,7 +3074,7 @@ export default function App() {
                 หน้าอื่น (HR, สต๊อก, QC/RD, จัดซื้อ) มีตัวกรองของตัวเองอยู่แล้ว */}
             {SALES_TABS.includes(activeTab) && (
             <div className="bg-white border border-slate-100 rounded-2xl p-6 shadow-sm">
-              <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">กำหนดช่วงวันที่และสาขา</h2>
+              <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">กำหนดช่วงวันที่ เวลา และสาขา</h2>
               <div className="flex flex-wrap items-center gap-2 mb-4">
                 <span className="text-[11px] font-semibold text-slate-400">เลือกด่วน:</span>
                 <button
@@ -3057,26 +3087,63 @@ export default function App() {
                   disabled={loading}
                   className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 text-slate-600 hover:border-amber-400 hover:text-amber-600 disabled:opacity-50 transition-colors"
                 >เดือนที่แล้ว</button>
+                <span className="text-[11px] font-semibold text-slate-400 ml-3">ช่วงเวลา:</span>
+                {[['ทั้งวัน', TIME_ALL_DAY.from, TIME_ALL_DAY.to], ['เช้า', '06:00', '11:59'], ['กลางวัน', '12:00', '16:59'], ['เย็น', '17:00', '23:59']].map(([label, f, t]) => (
+                  <button
+                    key={label}
+                    onClick={() => { setTimeFrom(f); setTimeTo(t); if (label !== 'ทั้งวัน') setTimeMode('daily'); }}
+                    disabled={loading}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border disabled:opacity-50 transition-colors ${timeFrom === f && timeTo === t ? 'border-amber-400 bg-amber-50 text-amber-700' : 'border-slate-200 text-slate-600 hover:border-amber-400 hover:text-amber-600'}`}
+                  >{label}</button>
+                ))}
+                {(timeFrom !== TIME_ALL_DAY.from || timeTo !== TIME_ALL_DAY.to) && (
+                  <select
+                    value={timeMode}
+                    onChange={e => setTimeMode(e.target.value)}
+                    disabled={loading}
+                    className="border border-amber-300 bg-amber-50 text-amber-800 rounded-lg px-2 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {TIME_MODES.map(m => <option key={m.key} value={m.key}>{m.label}</option>)}
+                  </select>
+                )}
               </div>
               <div className="flex flex-col lg:flex-row gap-4 items-end">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 flex-1 w-full">
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold text-slate-500">วันที่เริ่มต้น</label>
-                    <input 
-                      type="date" 
-                      value={startDate} 
-                      onChange={e => setStartDate(e.target.value)} 
-                      className="border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" 
-                    />
+                    <label className="text-xs font-bold text-slate-500">วันที่เริ่มต้น / เวลา</label>
+                    <div className="flex gap-2">
+                      <input 
+                        type="date" 
+                        value={startDate} 
+                        onChange={e => setStartDate(e.target.value)} 
+                        className="flex-1 min-w-0 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" 
+                      />
+                      <input
+                        type="time"
+                        value={timeFrom}
+                        onChange={e => setTimeFrom(e.target.value || TIME_ALL_DAY.from)}
+                        aria-label="เวลาเริ่มต้น"
+                        className={`w-[7.5rem] border rounded-xl px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 ${timeFrom !== TIME_ALL_DAY.from ? 'border-amber-400 bg-amber-50' : 'border-slate-200'}`}
+                      />
+                    </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold text-slate-500">วันที่สิ้นสุด</label>
-                    <input 
-                      type="date" 
-                      value={endDate} 
-                      onChange={e => setEndDate(e.target.value)} 
-                      className="border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" 
-                    />
+                    <label className="text-xs font-bold text-slate-500">วันที่สิ้นสุด / เวลา</label>
+                    <div className="flex gap-2">
+                      <input 
+                        type="date" 
+                        value={endDate} 
+                        onChange={e => setEndDate(e.target.value)} 
+                        className="flex-1 min-w-0 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" 
+                      />
+                      <input
+                        type="time"
+                        value={timeTo}
+                        onChange={e => setTimeTo(e.target.value || TIME_ALL_DAY.to)}
+                        aria-label="เวลาสิ้นสุด"
+                        className={`w-[7.5rem] border rounded-xl px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 ${timeTo !== TIME_ALL_DAY.to ? 'border-amber-400 bg-amber-50' : 'border-slate-200'}`}
+                      />
+                    </div>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-slate-500">สาขา (Outlet)</label>
