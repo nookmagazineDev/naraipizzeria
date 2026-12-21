@@ -591,6 +591,15 @@ const SALES_COLUMNS = [
   { key: 'voidCount', label: 'Void', type: 'void_count' },
 ];
 
+// คอลัมน์วันที่+เวลา — ตอนส่งออก Excel แยกเป็น 2 คอลัมน์ "วันที่…" กับ "เวลา…" (บนจอยังรวมคอลัมน์เดียว)
+const DATETIME_KEYS = new Set(['startTime', 'date', 'prtOrdTime', 'voidTime']);
+const splitDateTime = (v) => {
+  const s = String(v ?? '').trim();
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/.exec(s);
+  return m ? [m[1], m[2] || ''] : ['', s];
+};
+const dateLabelOf = (label) => (label.startsWith('เวลา') ? `วันที่${label.slice(4)}` : `${label} (วันที่)`);
+
 const DETAIL_COLUMNS = [
   { key: '_date', label: 'วันที่', type: 'date' },
   { key: 'chkCheckID', label: 'เลขที่บิล', type: 'text' },
@@ -2446,6 +2455,11 @@ export default function App() {
           val = val ? (r.billVoided ? `ยกเลิกทั้งบิล${r.voidType ? ' — ' + r.voidType : ''}` : 'ยกเลิก') : 'ปกติ';
         } else if (c.key === 'voidCount' && r.billVoided) {
           val = `ยกเลิกทั้งบิล (ไม่นับยอด)${r.voidTypes ? ' — ' + r.voidTypes : ''}${r.voidTime ? ' · ' + r.voidTime : ''}`;
+        } else if (DATETIME_KEYS.has(c.key)) {
+          const [d, t] = splitDateTime(val);
+          obj[dateLabelOf(c.label)] = d;
+          obj[c.label] = t;
+          return;
         }
         obj[c.label] = val ?? '';
       });
