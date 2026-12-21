@@ -16,6 +16,7 @@ import { usingSql as usingSheetsSql, readExpenses, readPlan, readEmployees } fro
 import { usingSql as usingQcrdSql, fetchQcrdSql } from '../../lib/qcrdSource';
 // จำแนก error ของ Gemini + ข้อความสำหรับผู้ใช้ (แยกออกไปเพื่อให้เขียนเทสต์คลุมได้)
 import { classifyGeminiError, friendlyGeminiError } from '../../lib/geminiError.mjs';
+import { isExcludedTable } from '../../lib/salesRules';
 // แปลงแถว SQL ให้อยู่ในตำแหน่งคอลัมน์เดิมของชีท เครื่องมือข้างล่างจึงไม่ต้องรู้ว่าอ่านจากไหน
 import { QCRD_ROW_MAPPERS } from '../../lib/qcrdRows.mjs';
 
@@ -156,18 +157,32 @@ function outletParam(branch) {
   return `&outlet=${oid}`;
 }
 
+// สาขาที่ขายผ่าน HumLaiPOS (เช่น UHC) ไม่มีบิลใน NaraiPos — ต้องดึง /humlai/* มาต่อท้ายด้วย
+// แบบเดียวกับ /api/sales และ /api/detail (lib/humlaiMerge.js) ไม่งั้นถามยอดสาขานั้นได้ "ไม่มีข้อมูล" เสมอ
+// ดึงไม่ได้ (host ยังไม่อัปเดต/ฐาน HumLai ล่ม) = ข้ามไป ยอด NaraiPos ยังตอบได้ตามปกติ
+async function fetchHumlaiRows(kind, s, e, outlet) {
+  try {
+    return await fetchRows(`/humlai/${kind}betweendate?start=${s}&end=${e}${outlet}`);
+  } catch (err) {
+    console.warn(`ai-chat: ดึงยอด HumLai (${kind} ${s}–${e}) ไม่ได้:`, err.message);
+    return [];
+  }
+}
+
 // บิล/รายการอาหาร: ช่วงยาวถูกหั่นเป็นก้อนละ ≤31 วันแล้วดึงขนานกัน + ผ่านแคช
 async function fetchSales(start, end, branch) {
   const outlet = outletParam(branch);
   const parts = await mapLimit(splitRange(start, end), FETCH_CONCURRENCY,
-    ([s, e]) => fetchRows(`/cpaidbetweendate?start=${s}&end=${e}${outlet}`));
-  return parts.flat().filter(b => !EXCLUDE_TABLES.includes(parseInt(b.tableID)));
+    async ([s, e]) => (await fetchRows(`/cpaidbetweendate?start=${s}&end=${e}${outlet}`))
+      .concat(await fetchHumlaiRows('cpaid', s, e, outlet)));
+  return parts.flat().filter(b => !isExcludedTable(b.tableID));
 }
 
 async function fetchDetails(start, end, branch) {
   const outlet = outletParam(branch);
   const parts = await mapLimit(splitRange(start, end), FETCH_CONCURRENCY,
-    ([s, e]) => fetchRows(`/ctranbetweendate?start=${s}&end=${e}${outlet}`));
+    async ([s, e]) => (await fetchRows(`/ctranbetweendate?start=${s}&end=${e}${outlet}`))
+      .concat(await fetchHumlaiRows('ctran', s, e, outlet)));
   return parts.flat();
 }
 
