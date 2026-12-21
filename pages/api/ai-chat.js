@@ -1446,6 +1446,20 @@ import { FALLBACK_BRANCHES } from '../../lib/branches';
 
 export const config = { maxDuration: 60 };
 
+// งบเวลาทั้งคำถาม — เว็บไม่ได้อยู่บน Vercel แล้ว maxDuration ข้างบนไม่มีผล คำขอจึงวิ่งได้ไม่มีเพดาน
+// แต่ตัวกลางหน้าเว็บ (Cloudflare) ตัดทิ้งเองราว 100 วิ แล้วผู้ใช้เห็นแค่ "HTTP 502" ไม่รู้ว่าเกิดอะไร
+// ตัดเองก่อนที่ 80 วิ แล้วตอบเป็น JSON ที่บอกว่าช้าเพราะอะไร ควรถามใหม่ยังไง
+const CHAT_BUDGET_MS = Number(process.env.AI_CHAT_BUDGET_MS) || 80000;
+const TIMEOUT_MSG = 'คำถามนี้ใช้เวลานานเกินไป (เกิน 80 วินาที) ระบบจึงหยุดไว้ก่อน — '
+  + 'ลองระบุสาขาเดียว หรือช่วงวันที่ให้สั้นลง แล้วถามใหม่ครับ';
+const timeoutError = () => Object.assign(new Error(TIMEOUT_MSG), { chatTimeout: true });
+/** รอ promise ไม่เกิน ms — เกินแล้วโยน timeoutError (งานเดิมยังวิ่งต่อเบื้องหลังได้ แต่เราไม่รอแล้ว) */
+const withinBudget = (promise, ms) => new Promise((resolve, reject) => {
+  if (ms <= 0) { reject(timeoutError()); return; }
+  const t = setTimeout(() => reject(timeoutError()), ms);
+  promise.then(v => { clearTimeout(t); resolve(v); }, e => { clearTimeout(t); reject(e); });
+});
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   if (!GEMINI_KEY) {
@@ -1454,6 +1468,8 @@ export default async function handler(req, res) {
     });
   }
 
+  const deadline = Date.now() + CHAT_BUDGET_MS;
+  const left = () => deadline - Date.now();
   try {
     await refreshOutlets();   // ทะเบียนสาขาล่าสุด ก่อนเริ่มตอบคำถามที่อ้างชื่อสาขา
     const { messages } = req.body || {};
@@ -1531,11 +1547,19 @@ export default async function handler(req, res) {
             ...(noThinkingConfig ? {} : { thinkingConfig: { thinkingBudget: 0 } }),
           },
         };
-        const gr = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
+        if (left() <= 0) throw timeoutError();
+        let gr;
+        try {
+          gr = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(Math.max(1000, left())),
+          });
+        } catch (e) {
+          if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw timeoutError();
+          throw e;
+        }
         const gj = await gr.json();
         if (!gr.ok) {
           const err = new Error(gj?.error?.message || `Gemini HTTP ${gr.status}`);
@@ -1566,8 +1590,9 @@ export default async function handler(req, res) {
           let result;
           try {
             const fn = TOOL_HANDLERS[name];
-            result = fn ? await fn(args || {}) : { error: `ไม่รู้จักเครื่องมือ ${name}` };
+            result = fn ? await withinBudget(fn(args || {}), left()) : { error: `ไม่รู้จักเครื่องมือ ${name}` };
           } catch (e) {
+            if (e.chatTimeout) throw e;
             result = { error: e.message };
           }
           // แนบ id กลับถ้าโมเดลส่งมา (Gemini 3.x ผูกคำตอบเครื่องมือกับ id ของ functionCall)
@@ -1591,6 +1616,7 @@ export default async function handler(req, res) {
           const out = await runChat(model, noThinkingConfig);
           return res.status(200).json({ ...out, model });
         } catch (e) {
+          if (e.chatTimeout) throw e;
           lastErr = e;
           if (e.badRequest && !noThinkingConfig) continue;   // ลองรุ่นเดิมอีกครั้งแบบไม่ปิดโหมดคิด
           if (e.tryNextModel) break;                         // ไปโมเดลถัดไป
@@ -1601,6 +1627,7 @@ export default async function handler(req, res) {
     return res.status(502).json({ error: friendlyGeminiError(lastErr) });
   } catch (err) {
     console.error('AI chat error:', err.message);
+    if (err.chatTimeout) return res.status(504).json({ error: TIMEOUT_MSG });
     return res.status(502).json({ error: friendlyGeminiError(err) });
   }
 }
