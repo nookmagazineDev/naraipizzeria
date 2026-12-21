@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { FileText, Search, Loader2, AlertCircle, CheckCircle, Plus, Pencil, X, Download, Trash2, ChevronLeft, ChevronRight, Info, Power, AlertTriangle, ArrowRightLeft, ClipboardList, Save, Database, Copy, Link2 } from 'lucide-react';
 import { apiCall, syncNote, syncOk, fillUseUnits } from '../lib/qcrdApi';
 import { rcpNameKey, rcpItemKey } from '../lib/rcpMatch';
-import { patchSavedMenu, bomRowsFromForm } from '../lib/qcrdPatch.mjs';
+import { patchSavedMenu, bomRowsFromForm, inferSrcFactor } from '../lib/qcrdPatch.mjs';
 import { rcpLinesToBom, toSaveItems } from '../lib/rcpCopy.mjs';
 import { stockUnitOf, suggestUseUnit } from '../lib/unitFromName.mjs';
 import { nudgeModal } from '../lib/modalNudge';
@@ -289,10 +289,13 @@ export default function QcRdMenu() {
       tag: r.tag === TAG_PACKAGING ? TAG_PACKAGING : TAG_MATERIAL, noDeduct: Boolean(r.noDeduct),
     }));
     // สร้างชิป "เมนูที่ดึงมา" ใหม่จากที่มาของแต่ละแถว
+    // สัดส่วนคิดย้อนจากยอดใช้ของแถวได้ ถ้าค่าที่เก็บไว้ไม่ตรง (ดู inferSrcFactor) — บันทึกรอบนี้จะเก็บค่าที่ถูกกลับไป
     const sources = [];
-    (bom[m.code]?.items || []).forEach(r => {
+    const bomItems = bom[m.code]?.items || [];
+    bomItems.forEach(r => {
       if (!r.srcCode || sources.some(s => s.code === r.srcCode)) return;
-      sources.push({ code: r.srcCode, name: r.srcName || r.srcCode, factor: String(r.srcFactor ?? 1) });
+      const f = inferSrcFactor(bomItems.filter(x => x.srcCode === r.srcCode), r.srcFactor);
+      sources.push({ code: r.srcCode, name: r.srcName || r.srcCode, factor: String(f) });
     });
     setFormMsg(null);
     setEditMenu({
@@ -442,8 +445,11 @@ export default function QcRdMenu() {
     setToast(null);
     setFormMsg(null);
     try {
-      const rows = editMenu.items.filter(r => r.itemCode && parseFloat(r.qty) > 0);
+      // สัดส่วนอยู่ที่ชิป (sources) ไม่ได้อยู่ในแถว — ติดไปกับแถวตรงนี้ ทั้งที่ส่งเข้าฐานและที่แปะกลับเข้า state
+      // (เดิมแปะ state ด้วยแถวที่ไม่มีสัดส่วน เปิดแก้ซ้ำโดยไม่รีเฟรชหน้าจึงเห็น ×1 แล้วบันทึก 1 ทับลงฐาน)
       const factorOf = (code) => editMenu.sources.find(s => s.code === code)?.factor ?? '';
+      const rows = editMenu.items.filter(r => r.itemCode && parseFloat(r.qty) > 0)
+        .map(r => ({ ...r, srcFactor: r.srcCode ? factorOf(r.srcCode) : '' }));
       const res = await apiCall('saveMenu', {
         code: editMenu.code.trim(), name: editMenu.name.trim(), price: editMenu.price,
         group: isNewGroup ? '' : editMenu.group,
@@ -455,7 +461,7 @@ export default function QcRdMenu() {
           qty: parseFloat(r.qty) || 0, converter: parseFloat(r.converter) || 1000,
           // ที่มาของวัตถุดิบ → ชีท BOM คอลัมน์ O–R (แยกจากคอลัมน์ที่ใช้คำนวณต้นทุน)
           srcCode: r.srcCode || '', srcName: r.srcName || '',
-          srcFactor: r.srcCode ? factorOf(r.srcCode) : '',
+          srcFactor: r.srcFactor,
           srcBase: r.srcBase ?? '',
           tag: r.tag === TAG_PACKAGING ? TAG_PACKAGING : TAG_MATERIAL, noDeduct: r.noDeduct ? 'Y' : '',
         })),
