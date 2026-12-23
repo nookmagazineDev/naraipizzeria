@@ -4,20 +4,22 @@
 // แยกเป็นรอบ (เปิดร้าน · บ่าย · รอบสุดท้าย) จากยอดขายจริงของวันเดียวกันในสัปดาห์ก่อน ๆ
 // การคิดเลขทั้งหมดอยู่ที่ lib/chickenPlan.js — ไฟล์นี้ดึงข้อมูลกับแสดงผลอย่างเดียว
 //
-// ข้อมูล: ขาย = /api/detail (แถว HumLai) · เตรียมจริง = /api/humlai-prep-waste · ดูอย่างเดียว ไม่เขียนลงฐาน
-// สูตรที่แก้ + วันพิเศษที่ตัดออก เก็บใน localStorage ของเครื่องที่ใช้ (ยังไม่แชร์ข้ามเครื่อง)
+// ข้อมูล: ขาย = /api/detail (แถว HumLai) · เตรียมจริง = /api/humlai-prep-waste · ดูอย่างเดียว
+// สูตรที่แก้ + วันพิเศษที่ตัดออก เก็บในฐาน ใช้ร่วมกันทุกเครื่อง (ดู lib/useChickenPlanSettings.js)
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Loader2, Download, AlertTriangle, RefreshCw, Settings2, RotateCcw } from 'lucide-react';
+import { Loader2, Download, AlertTriangle, RefreshCw, Settings2, RotateCcw, Check } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import * as XLSX from 'xlsx-js-style';
 import { useBranches } from '../lib/useBranches';
 import { dateLabel } from '../lib/thaiDate';
+import { useChickenPlanSettings } from '../lib/useChickenPlanSettings';
 import {
-  DEFAULT_SETTINGS, INGREDIENTS, SAUCES, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, sauceQty, needOf, soupCupMl,
+  DEFAULT_SETTINGS, flattenSettings, INGREDIENTS, SAUCES, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, sauceQty, needOf, soupCupMl,
 } from '../lib/chickenPlan';
 
 const CHUNK_DAYS = 7;      // ดึงทีละสัปดาห์ — ก้อนเดียวทั้งเดือนใหญ่เกินเวลารอของ host API
 const PARALLEL = 2;
+// รุ่นก่อนเก็บค่าไว้ในเครื่อง — ใช้แค่ถามว่าจะย้ายขึ้นฐานไหม แล้วลบทิ้ง
 const SETTINGS_KEY = 'naraiChickenPlanSettings';
 const excludedKey = outlet => `naraiChickenPlanExcluded:${outlet}`;
 
@@ -47,15 +49,47 @@ const rawUnit = it => (!it.batchUnit ? it.unit : it.batchUnit === 'หม้อ'
 const read = (key, fallback) => {
   try { return JSON.parse(window.localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
-const write = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* เก็บไม่ได้ก็ใช้ได้แค่รอบนี้ */ } };
 
-/** ค่าที่เก็บไว้ + เมนูที่เพิ่มมาในโค้ดรุ่นใหม่ */
-const mergeSettings = saved => ({
-  ...DEFAULT_SETTINGS, ...saved,
-  yields: { ...DEFAULT_SETTINGS.yields, ...saved?.yields },
-  sauceG: { ...DEFAULT_SETTINGS.sauceG, ...saved?.sauceG },
-  menus: DEFAULT_SETTINGS.menus.map(m => ({ ...m, ...saved?.menus?.find(s => s.key === m.key), label: m.label, set: m.set })),
-});
+/** ค่าที่ค้างในเครื่องนี้จากรุ่นก่อน เฉพาะช่องที่ต่างจากค่าที่ใช้ร่วมกันอยู่ */
+function readLegacy(outlet, settings, excluded) {
+  const saved = read(SETTINGS_KEY, null);
+  const now = flattenSettings(settings);
+  const items = saved ? Object.fromEntries(Object.entries(flattenSettings(saved)).filter(([k, v]) => validValue(v) && v !== now[k])) : {};
+  const days = read(excludedKey(outlet), []).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && !excluded.includes(d));
+  return { items, days };
+}
+const validValue = v => Number.isFinite(v) && v >= 0 && v <= 1e6;
+
+/** ชื่อช่องภาษาไทยของ 'menus.hainan.boiled' ฯลฯ */
+const FIELD_LABEL = {
+  'yields.boiled': 'Yield ไก่ต้ม', 'yields.fried': 'Yield ไก่ทอด', 'yields.liver': 'Yield ตับ', buffer: 'เผื่อขาด',
+  boiledBatchKg: 'ไก่ต้ม 1 สูตร', riceDryKg: 'ข้าว 1 หม้อ ใช้ข้าวสาร', riceCookedKg: 'ข้าว 1 หม้อ ตักเสิร์ฟได้',
+  soupBrothMl: 'ซุปฟัก 1 ถ้วย น้ำซุป', soupMelonG: 'ซุปฟัก 1 ถ้วย ตัวฟัก', soupPotL: 'ซุปฟัก 1 หม้อ ตักเสิร์ฟได้',
+};
+function fieldLabel(item) {
+  const [a, b, c] = item.split('.');
+  const col = k => [...INGREDIENTS, ...SAUCES].find(x => x.key === k)?.label;
+  if (c) return `${DEFAULT_SETTINGS.menus.find(m => m.key === b)?.label} · ${col(c)}`;
+  return FIELD_LABEL[item] || (a === 'sauceG' ? `${col(b)} 1 ${SAUCES.find(x => x.key === b)?.unit}` : item);
+}
+
+/** ช่องตัวเลข: ลบจนว่าง/พิมพ์ไม่ครบยังไม่บันทึก ออกจากช่องแล้วยังว่างอยู่ = กลับเป็นค่าก่อนแก้ */
+function NumField({ value, onSave, ...props }) {
+  const [text, setText] = useState(null);
+  const before = useRef(value);
+  return (
+    <input type="number" min="0" step="any" {...props} value={text ?? value}
+      onFocus={() => { before.current = value; setText(String(value)); }}
+      onChange={e => {
+        setText(e.target.value);
+        if (e.target.value !== '' && validValue(Number(e.target.value))) onSave(Number(e.target.value));
+      }}
+      onBlur={() => {
+        if (text === '' || !validValue(Number(text))) onSave(before.current);
+        setText(null);
+      }} />
+  );
+}
 
 async function getRows(url) {
   const r = await fetch(url, { cache: 'no-store' });
@@ -89,8 +123,6 @@ export default function QcRdChickenPlan() {
   const [reload, setReload] = useState(0);
 
   const [tab, setTab] = useState('plan');
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [excluded, setExcluded] = useState([]);
   const [mode, setMode] = useState('auto');
   const [target, setTarget] = useState('');
   const [carry, setCarry] = useState({});
@@ -98,15 +130,33 @@ export default function QcRdChickenPlan() {
   const [wdSel, setWdSel] = useState([]);    // วันในสัปดาห์ที่เลือกดูในแท็บย้อนหลัง ([] = ทุกวัน)
   const [histView, setHistView] = useState('main');   // ตารางย้อนหลัง: วัตถุดิบหลัก | น้ำจิ้ม
 
-  useEffect(() => { setSettings(mergeSettings(read(SETTINGS_KEY, null))); }, []);
   useEffect(() => { if (!outlet && branches.length) setOutlet(String(branches[0].outletId)); }, [branches, outlet]);
-  useEffect(() => { if (outlet) setExcluded(read(excludedKey(outlet), [])); }, [outlet]);
 
-  const saveSettings = next => { setSettings(next); write(SETTINGS_KEY, next); };
+  const shared = useChickenPlanSettings(outlet);
+  const { settings, excluded, edit } = shared;
   const toggleDay = date => {
-    const next = excluded.includes(date) ? excluded.filter(d => d !== date) : [...excluded, date].sort();
-    setExcluded(next);
-    write(excludedKey(outlet), next);
+    if (!shared.ready) { toast.error('ยังอ่านค่าตั้งจากฐานไม่ได้ จึงตัดวันออกไม่ได้'); return; }
+    shared.setExcluded([date], !excluded.includes(date));
+  };
+  const resetSettings = () => {
+    if (window.confirm('คืนสูตรทุกช่องเป็นค่าตั้งต้น? มีผลกับทุกเครื่อง')) shared.resetAll();
+  };
+
+  const [legacy, setLegacy] = useState(null);
+  useEffect(() => {
+    if (!shared.ready) { setLegacy(null); return; }
+    const found = readLegacy(outlet, settings, excluded);
+    setLegacy(Object.keys(found.items).length || found.days.length ? found : null);
+    // ดูครั้งเดียวตอนอ่านฐานเสร็จ — แก้ค่าระหว่างนั้นไม่ต้องเทียบใหม่
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared.ready, outlet]);
+  const closeLegacy = use => {
+    if (use) {
+      if (Object.keys(legacy.items).length) edit(legacy.items);
+      if (legacy.days.length) shared.setExcluded(legacy.days, true);
+    }
+    try { window.localStorage.removeItem(SETTINGS_KEY); window.localStorage.removeItem(excludedKey(outlet)); } catch { /* ถามใหม่รอบหน้า */ }
+    setLegacy(null);
   };
 
   // วันนี้ยังขายไม่จบ เอามาเฉลี่ยไม่ได้ → ข้อมูลสิ้นสุดที่เมื่อวาน (หรือวันก่อนวันที่แพลน ถ้าดูย้อนหลัง)
@@ -145,6 +195,7 @@ export default function QcRdChickenPlan() {
     })();
   }, [outlet, start, end, reload]);
 
+  const flat = useMemo(() => flattenSettings(settings), [settings]);
   const days = useMemo(() => (raw ? summarizeDays(raw.sales, raw.preps, settings) : {}), [raw, settings]);
   const plan = useMemo(
     () => (planDate ? buildPlan({ days, planDate, excluded, settings, mode, target, carry }) : null),
@@ -269,7 +320,7 @@ export default function QcRdChickenPlan() {
             {[2, 4, 6, 8].map(w => <option key={w} value={w}>{w} สัปดาห์</option>)}
           </select>
         </label>
-        <button onClick={() => setReload(n => n + 1)} disabled={loading || !outlet}
+        <button onClick={() => { setReload(n => n + 1); shared.reload(); }} disabled={loading || !outlet}
           className="border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 font-bold text-sm rounded-lg px-3 py-2 flex items-center gap-2">
           {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} {loading ? 'กำลังดึงข้อมูล' : 'ดึงใหม่'}
         </button>
@@ -283,6 +334,31 @@ export default function QcRdChickenPlan() {
         <div className="bg-amber-50 border border-amber-300 text-amber-800 rounded-xl p-3 text-xs">
           <div className="font-bold flex items-center gap-1.5 mb-1"><AlertTriangle size={14} /> ดึงข้อมูลได้ไม่ครบ — ช่วงด้านล่างไม่ได้อยู่ในแพลนนี้</div>
           <ul className="list-disc pl-5 space-y-0.5">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        </div>
+      )}
+
+      {(shared.loadError || shared.save.state === 'error') && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-800 rounded-xl p-3 text-xs flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[220px]">
+            <div className="font-bold flex items-center gap-1.5 mb-1"><AlertTriangle size={14} /> {shared.save.state === 'error' ? 'บันทึกค่าตั้งไม่สำเร็จ — ค่าบนจอยังไม่ถึงเครื่องอื่น'
+              : shared.ready ? 'อ่านค่าตั้งล่าสุดจากฐานไม่ได้ — กำลังใช้ค่าที่อ่านได้ก่อนหน้านี้' : 'อ่านค่าตั้งจากฐานไม่ได้ — แพลนนี้ใช้ค่าตั้งต้น ไม่ใช่สูตรที่แก้ไว้'}</div>
+            <div className="break-words">{shared.save.state === 'error' ? shared.save.error : shared.loadError}</div>
+          </div>
+          <button onClick={shared.save.state === 'error' ? shared.retry : shared.reload} className="border border-amber-400 hover:bg-amber-100 font-bold rounded-lg px-3 py-1.5">ลองใหม่</button>
+        </div>
+      )}
+
+      {legacy && (
+        <div className="bg-sky-50 border border-sky-200 text-sky-900 rounded-xl p-3 text-xs space-y-2">
+          <div className="font-bold">เครื่องนี้มีค่าที่เคยแก้ไว้ และไม่ตรงกับค่าที่ใช้ร่วมกันตอนนี้</div>
+          <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto">
+            {Object.entries(legacy.items).map(([k, v]) => <li key={k}>{fieldLabel(k)}: เครื่องนี้ {f1(v)} · ใช้ร่วมกัน {f1(flattenSettings(settings)[k])}</li>)}
+            {legacy.days.length > 0 && <li>วันที่ตัดออกจากค่าเฉลี่ย: {legacy.days.map(dateLabel).join(', ')}</li>}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => closeLegacy(true)} className="bg-sky-700 hover:bg-sky-800 text-white font-bold rounded-lg px-3 py-1.5">ใช้ค่าของเครื่องนี้กับทุกเครื่อง</button>
+            <button onClick={() => closeLegacy(false)} className="border border-sky-300 hover:bg-sky-100 font-bold rounded-lg px-3 py-1.5">ใช้ค่าที่ใช้ร่วมกัน</button>
+          </div>
         </div>
       )}
 
@@ -594,29 +670,31 @@ export default function QcRdChickenPlan() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="font-bold text-slate-800 flex items-center gap-2"><Settings2 size={17} className="text-amber-600" /> สูตรและค่าตั้ง</h3>
-              <p className="text-xs text-slate-500">ค่าตั้งต้นมาจากสูตรของสาขา · แก้แล้วแพลนเปลี่ยนทันที · เก็บไว้ในเครื่องนี้เท่านั้น</p>
+              <p className="text-xs text-slate-500">ค่าตั้งต้นมาจากสูตรของสาขา · แก้แล้วบันทึกให้เอง ทุกเครื่องและทุกสาขาใช้ค่าเดียวกัน</p>
+              <p className="text-xs text-slate-500 mt-1 min-h-[1rem]" aria-live="polite">
+                {!shared.ready ? (shared.loadError ? 'แก้ไม่ได้จนกว่าจะอ่านค่าจากฐานได้' : 'กำลังอ่านค่าจากฐาน…')
+                  : shared.save.state === 'saving' ? 'กำลังบันทึก…'
+                  : shared.save.state === 'error' ? <span className="text-red-600 font-bold">ยังไม่ได้บันทึก</span>
+                  : <>
+                    {shared.save.state === 'saved' && <span className="text-emerald-700 font-bold inline-flex items-center gap-1 mr-2"><Check size={13} /> บันทึกแล้ว</span>}
+                    {shared.lastEdit && `แก้ล่าสุด ${dateLabel(shared.lastEdit.at.slice(0, 10))} ${shared.lastEdit.at.slice(11)} น.${shared.lastEdit.by ? ` โดย ${shared.lastEdit.by}` : ''}`}
+                  </>}
+              </p>
             </div>
-            <button onClick={() => saveSettings(DEFAULT_SETTINGS)} className="border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-bold rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+            <button onClick={resetSettings} disabled={!shared.ready} className="disabled:opacity-50 border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-bold rounded-lg px-3 py-1.5 flex items-center gap-1.5">
               <RotateCcw size={14} /> คืนค่าตั้งต้น
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              ['Yield ไก่ต้ม', '%', settings.yields.boiled, v => ({ yields: { ...settings.yields, boiled: v } })],
-              ['Yield ไก่ทอด', '%', settings.yields.fried, v => ({ yields: { ...settings.yields, fried: v } })],
-              ['Yield ตับ', '%', settings.yields.liver, v => ({ yields: { ...settings.yields, liver: v } })],
-              ['เผื่อขาด', '%', settings.buffer, v => ({ buffer: v })],
-              ['ไก่ต้ม 1 สูตร', 'กก.ดิบ', settings.boiledBatchKg, v => ({ boiledBatchKg: v })],
-              ['ข้าว 1 หม้อ ใช้ข้าวสาร', 'กก.', settings.riceDryKg, v => ({ riceDryKg: v })],
-              ['ข้าว 1 หม้อ ตักเสิร์ฟได้', 'กก.', settings.riceCookedKg, v => ({ riceCookedKg: v })],
-              ['ซุปฟัก 1 ถ้วย น้ำซุป', 'มล.', settings.soupBrothMl, v => ({ soupBrothMl: v })],
-              ['ซุปฟัก 1 ถ้วย ตัวฟัก', 'กรัม', settings.soupMelonG, v => ({ soupMelonG: v })],
-              ['ซุปฟัก 1 หม้อ ตักเสิร์ฟได้', 'ลิตร', settings.soupPotL, v => ({ soupPotL: v })],
-              ...SAUCES.filter(c => c.unit !== 'กก.').map(c => [`${c.label} 1 ${c.unit}`, 'กรัม', settings.sauceG[c.key], v => ({ sauceG: { ...settings.sauceG, [c.key]: v } })]),
-            ].map(([label, unit, value, patch]) => (
-              <label key={label} className="text-xs font-bold text-slate-500">
-                <span className="block mb-1">{label} ({unit})</span>
-                <input type="number" min="0" step="any" value={value} onChange={e => saveSettings({ ...settings, ...patch(e.target.value) })} className={`${input} w-full`} />
+              ['yields.boiled', '%'], ['yields.fried', '%'], ['yields.liver', '%'], ['buffer', '%'],
+              ['boiledBatchKg', 'กก.ดิบ'], ['riceDryKg', 'กก.'], ['riceCookedKg', 'กก.'],
+              ['soupBrothMl', 'มล.'], ['soupMelonG', 'กรัม'], ['soupPotL', 'ลิตร'],
+              ...SAUCES.filter(c => c.unit !== 'กก.').map(c => [`sauceG.${c.key}`, 'กรัม']),
+            ].map(([item, unit]) => (
+              <label key={item} className="text-xs font-bold text-slate-500">
+                <span className="block mb-1">{fieldLabel(item)} ({unit})</span>
+                <NumField value={flat[item]} disabled={!shared.ready} onSave={v => edit({ [item]: v })} className={`${input} w-full disabled:bg-slate-50`} />
               </label>
             ))}
           </div>
@@ -633,9 +711,9 @@ export default function QcRdChickenPlan() {
                     <td className={`${td} text-slate-800`}>{m.label}</td>
                     {cols.map(i => (
                       <td key={i.key} className={num}>
-                        <input type="number" min="0" value={m[i.key] ?? 0} aria-label={`${m.label} ใช้${i.label} ${i.key === 'soup' ? 'ถ้วย' : 'กรัม'}`}
-                          onChange={e => saveSettings({ ...settings, menus: settings.menus.map(x => (x.key === m.key ? { ...x, [i.key]: e.target.value } : x)) })}
-                          className={`${input} w-20 text-right`} />
+                        <NumField value={m[i.key] ?? 0} disabled={!shared.ready} aria-label={`${m.label} ใช้${i.label} ${i.key === 'soup' ? 'ถ้วย' : 'กรัม'}`}
+                          onSave={v => edit({ [`menus.${m.key}.${i.key}`]: v })}
+                          className={`${input} w-20 text-right disabled:bg-slate-50`} />
                       </td>
                     ))}
                   </tr>

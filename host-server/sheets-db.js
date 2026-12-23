@@ -29,10 +29,12 @@
 //    GET  /sheets/plan-cancelled           ใบเบิกที่สาขากดยกเลิก (dbo.store_cancelled_doc) หน้าแพลนสินค้าใช้ตัดออก
 //    GET  /sheets/scan-edit?start=&end=    เวลาสแกนนิ้วที่แก้ด้วยมือ (แถวล่าสุดของแต่ละช่อง)
 //    GET  /sheets/scan-edit-history?date=&emp=   ประวัติการแก้ของคนหนึ่งในวันหนึ่ง
+//    GET  /sheets/chicken-plan-setting?outlet=   ค่าตั้งแพลนเตรียมข้าวมันไก่ (dbo.chicken_plan_setting)
 //    POST /sheets/save   { action, ... }   เขียน (ต้องมี header x-api-key)
 //                                          action: saveOtherExpense · bulkImport ·
 //                                          deleteExpenseByMonth · saveEmployee · saveScanEdit ·
-//                                          saveBranch · deleteBranch · setUniformRequestStatus
+//                                          saveBranch · deleteBranch · setUniformRequestStatus ·
+//                                          saveChickenPlanSettings
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์
 //     แล้วตั้งค่าเดียวกันบน Vercel — ไม่ตั้ง = ปิดการเขียนไว้ (อ่านได้อย่างเดียว)
@@ -142,6 +144,17 @@ function getPlanCancelled() {
       .catch(err => { planCancelledPromise = null; throw err; });
   }
   return planCancelledPromise;
+}
+
+// ค่าตั้งแพลนเตรียมข้าวมันไก่ (dbo.chicken_plan_setting) — ดู lib/chickenPlanSql.mjs
+let chickenPlanPromise = null;
+function getChickenPlan() {
+  if (!chickenPlanPromise) {
+    chickenPlanPromise = import('../lib/chickenPlanSql.mjs')
+      .then(m => m.createChickenPlan({ q }))
+      .catch(err => { chickenPlanPromise = null; throw err; });
+  }
+  return chickenPlanPromise;
 }
 
 function getScanEdits() {
@@ -279,6 +292,9 @@ function mountSheets(app) {
     date: str(req.query.date), empCode: str(req.query.emp),
   })), 'readScanEditHistory'));
 
+  app.get('/sheets/chicken-plan-setting', (req, res) =>
+    send(res, getChickenPlan().then(c => c.readChickenPlanSettings({ outlet: str(req.query.outlet) })), 'readChickenPlanSettings'));
+
   app.post('/sheets/save', express.json({ limit: '2mb' }), (req, res) => {
     if (!WRITE_KEY) {
       return res.status(503).json({
@@ -291,10 +307,11 @@ function mountSheets(app) {
     }
     const body = req.body || {};
     const action = str(body.action);
-    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform()])
-      .then(([core, scanEdits, branches, branchUsers, uniform]) => {
+    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan()])
+      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan]) => {
       const fn = core.actions[action] || scanEdits.actions[action]
-        || branches.actions[action] || branchUsers.actions[action] || uniform.actions[action];
+        || branches.actions[action] || branchUsers.actions[action] || uniform.actions[action]
+        || chickenPlan.actions[action];
       if (!fn) throw Object.assign(new Error(`unknown action: ${action}`), { badRequest: true });
       return fn(body);
     }), action);
