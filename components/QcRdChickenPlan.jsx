@@ -1,0 +1,538 @@
+// QC/RD › แพลนเตรียมข้าวมันไก่ — สาขาที่ขายผ่าน HumLaiPOS (เช่น UHC)
+//
+// แทนไฟล์ Excel ที่สาขาทำมือทุกสัปดาห์: เลือกวันที่จะเตรียม → ได้จำนวน ไก่ต้ม / ไก่ทอด / ตับ / ข้าว
+// แยกเป็นรอบ (เปิดร้าน · บ่าย · รอบสุดท้าย) จากยอดขายจริงของวันเดียวกันในสัปดาห์ก่อน ๆ
+// การคิดเลขทั้งหมดอยู่ที่ lib/chickenPlan.js — ไฟล์นี้ดึงข้อมูลกับแสดงผลอย่างเดียว
+//
+// ข้อมูล: ขาย = /api/detail (แถว HumLai) · เตรียมจริง = /api/humlai-prep-waste · ดูอย่างเดียว ไม่เขียนลงฐาน
+// สูตรที่แก้ + วันพิเศษที่ตัดออก เก็บใน localStorage ของเครื่องที่ใช้ (ยังไม่แชร์ข้ามเครื่อง)
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Loader2, Download, AlertTriangle, RefreshCw, Settings2, RotateCcw } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import * as XLSX from 'xlsx-js-style';
+import { useBranches } from '../lib/useBranches';
+import { dateLabel } from '../lib/thaiDate';
+import {
+  DEFAULT_SETTINGS, INGREDIENTS, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, needOf,
+} from '../lib/chickenPlan';
+
+const CHUNK_DAYS = 7;      // ดึงทีละสัปดาห์ — ก้อนเดียวทั้งเดือนใหญ่เกินเวลารอของ host API
+const PARALLEL = 2;
+const SETTINGS_KEY = 'naraiChickenPlanSettings';
+const excludedKey = outlet => `naraiChickenPlanExcluded:${outlet}`;
+
+const TABS = [
+  { key: 'plan', label: 'แพลนเตรียม' },
+  { key: 'history', label: 'ย้อนหลัง เทียบเตรียมจริง' },
+  { key: 'settings', label: 'สูตรและค่าตั้ง' },
+];
+const MODES = [
+  { key: 'auto', label: 'เฉลี่ยย้อนหลัง' },
+  { key: 'baht', label: 'ตั้งเป้ายอดขาย' },
+  { key: 'sets', label: 'ใส่จำนวนชุดเอง' },
+];
+const BASIS_NOTE = {
+  weekday: 'ไม่มีข้อมูลของวันเดียวกัน ใช้ค่าเฉลี่ยวันจันทร์–ศุกร์แทน',
+  weekend: 'ไม่มีข้อมูลของวันเดียวกัน ใช้ค่าเฉลี่ยเสาร์–อาทิตย์แทน',
+  all: 'ไม่มีข้อมูลของวันเดียวกัน ใช้ค่าเฉลี่ยทุกวันแทน',
+};
+
+const localYmd = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const f0 = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+const f1 = n => (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 1 });
+const f1dash = n => (Math.abs(Number(n) || 0) < 0.05 ? '–' : f1(n));
+const read = (key, fallback) => {
+  try { return JSON.parse(window.localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+};
+const write = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* เก็บไม่ได้ก็ใช้ได้แค่รอบนี้ */ } };
+
+/** ค่าที่เก็บไว้ + เมนูที่เพิ่มมาในโค้ดรุ่นใหม่ */
+const mergeSettings = saved => ({
+  ...DEFAULT_SETTINGS, ...saved,
+  yields: { ...DEFAULT_SETTINGS.yields, ...saved?.yields },
+  menus: DEFAULT_SETTINGS.menus.map(m => ({ ...m, ...saved?.menus?.find(s => s.key === m.key), label: m.label, set: m.set })),
+});
+
+async function getRows(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  const body = await r.json().catch(() => null);
+  if (!r.ok || !body) throw new Error(body?.error || body?.message || `เซิร์ฟเวอร์ตอบไม่สำเร็จ (HTTP ${r.status})`);
+  // ฝั่ง HumLai ล้มเองได้โดยคำขอยังเป็น 200 — ต้องดูสถานะนี้ ไม่งั้นวันที่ดึงไม่ได้จะกลายเป็น "ขายศูนย์"
+  if (body.humlai && !body.humlai.ok) throw new Error(body.humlai.error || 'อ่านข้อมูล HumLai ไม่ได้');
+  return body.data || [];
+}
+
+const card = 'bg-white border border-slate-200 rounded-xl p-4';
+const th = 'px-3 py-2 text-xs font-bold text-slate-500 bg-slate-50 border-b-2 border-slate-200 whitespace-nowrap';
+const td = 'px-3 py-2 border-b border-slate-100 whitespace-nowrap';
+const num = `${td} text-right tabular-nums`;
+const input = 'border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-normal text-slate-800';
+
+export default function QcRdChickenPlan() {
+  const { branches: registry, loading: branchLoading } = useBranches();
+  // ทะเบียนสำรอง (ฐานล่ม) ไม่มี posDbKey — UHC เป็นสาขา HumLai ที่รู้แน่ จึงใส่ไว้เป็นตัวสำรอง
+  const branches = useMemo(
+    () => registry.filter(b => b.outletId && (/^humlai:/i.test(String(b.posDbKey || '')) || String(b.code).toUpperCase() === 'UHC')),
+    [registry]
+  );
+
+  const [outlet, setOutlet] = useState('');
+  const [planDate, setPlanDate] = useState(() => addDays(localYmd(new Date()), 1));
+  const [weeks, setWeeks] = useState(4);
+  const [raw, setRaw] = useState(null);      // { sales, preps, start, end }
+  const [warnings, setWarnings] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  const [tab, setTab] = useState('plan');
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [excluded, setExcluded] = useState([]);
+  const [mode, setMode] = useState('auto');
+  const [target, setTarget] = useState('');
+  const [carry, setCarry] = useState({});
+  const [hover, setHover] = useState(null);
+
+  useEffect(() => { setSettings(mergeSettings(read(SETTINGS_KEY, null))); }, []);
+  useEffect(() => { if (!outlet && branches.length) setOutlet(String(branches[0].outletId)); }, [branches, outlet]);
+  useEffect(() => { if (outlet) setExcluded(read(excludedKey(outlet), [])); }, [outlet]);
+
+  const saveSettings = next => { setSettings(next); write(SETTINGS_KEY, next); };
+  const toggleDay = date => {
+    const next = excluded.includes(date) ? excluded.filter(d => d !== date) : [...excluded, date].sort();
+    setExcluded(next);
+    write(excludedKey(outlet), next);
+  };
+
+  // วันนี้ยังขายไม่จบ เอามาเฉลี่ยไม่ได้ → ข้อมูลสิ้นสุดที่เมื่อวาน (หรือวันก่อนวันที่แพลน ถ้าดูย้อนหลัง)
+  const yesterday = addDays(localYmd(new Date()), -1);
+  const end = planDate && addDays(planDate, -1) < yesterday ? addDays(planDate, -1) : yesterday;
+  const start = addDays(end, -7 * weeks + 1);
+
+  const request = useRef(0);
+  useEffect(() => {
+    if (!outlet) return;
+    const id = ++request.current;
+    const chunks = [];
+    for (let s = start; s <= end; s = addDays(s, CHUNK_DAYS)) {
+      const e = addDays(s, CHUNK_DAYS - 1);
+      chunks.push({ s, e: e < end ? e : end });
+    }
+    const q = c => `start=${c.s}&end=${c.e}&outlet=${encodeURIComponent(outlet)}`;
+    (async () => {
+      setLoading(true);
+      const sales = [], preps = [], warn = [];
+      for (let i = 0; i < chunks.length; i += PARALLEL) {
+        await Promise.all(chunks.slice(i, i + PARALLEL).map(async c => {
+          const span = `${dateLabel(c.s)} – ${dateLabel(c.e)}`;
+          await Promise.all([
+            getRows(`/api/detail?${q(c)}`).then(d => { for (const r of d) sales.push(r); })
+              .catch(err => warn.push(`ยอดขาย ${span}: ${err.message}`)),
+            getRows(`/api/humlai-prep-waste?${q(c)}`).then(d => { for (const r of d) preps.push(r); })
+              .catch(err => warn.push(`บันทึกเตรียม ${span}: ${err.message}`)),
+          ]);
+        }));
+        if (id !== request.current) return;   // เปลี่ยนสาขา/ช่วงไปแล้ว ทิ้งผลชุดเก่า
+      }
+      setRaw({ sales, preps, start, end });
+      setWarnings(warn);
+      setLoading(false);
+    })();
+  }, [outlet, start, end, reload]);
+
+  const days = useMemo(() => (raw ? summarizeDays(raw.sales, raw.preps, settings) : {}), [raw, settings]);
+  const plan = useMemo(
+    () => (planDate ? buildPlan({ days, planDate, excluded, settings, mode, target, carry }) : null),
+    [days, planDate, excluded, settings, mode, target, carry]
+  );
+  const extras = useMemo(() => (plan ? extraPlan(days, planDate, excluded, plan.sets) : []), [plan, days, planDate, excluded]);
+  const history = useMemo(
+    () => Object.values(days).filter(d => d.sets > 0).sort((a, b) => b.date.localeCompare(a.date))
+      .map(d => ({ ...d, need: needOf(d.menu, settings).raw })),
+    [days, settings]
+  );
+
+  const wd = planDate ? weekdayOf(planDate) : 0;
+  const sameDays = history.filter(d => weekdayOf(d.date) === wd && d.date < planDate);
+  const branchName = branches.find(b => String(b.outletId) === outlet)?.code || '';
+  // จำนวนสูตร/หม้อ + น้ำหนัก เช่น "3.5 สูตร (28 กก.)" · ไก่ทอด/ตับนับเป็น กก. อยู่แล้ว
+  const amountText = it => (it.key === 'boiled' ? `${f1(it.batches)} สูตร` : `${f1(it.batches)} ${it.batchUnit}`);
+  const amountSub = it => {
+    if (it.key === 'boiled') return `ไก่ดิบ ${f1(it.amount)} กก.`;
+    if (it.key === 'rice') return `ข้าวสาร ${f1(it.batches * settings.riceDryKg)} กก.`;
+    return 'น้ำหนักดิบ';
+  };
+
+  const exportExcel = () => {
+    if (!plan) return toast.error('ยังไม่มีแพลนให้ export');
+    const n = (v, d = 2) => Number((Number(v) || 0).toFixed(d));
+    const rows = [
+      [`แพลนเตรียมข้าวมันไก่ สาขา ${branchName} — วัน${WEEKDAYS[wd]} ${dateLabel(planDate)}`],
+      ['คาดว่าขาย (ชุด)', n(plan.sets, 0), 'ยอดขาย (บาท)', n(plan.revenue, 0), 'เผื่อขาด %', n(settings.buffer)],
+      ['เฉลี่ยจากวันที่', plan.base.list.map(d => dateLabel(d.date)).join(', ')],
+      [],
+      ['วัตถุดิบ', 'ใช้ตามสูตร (ดิบ)', 'รวมเผื่อขาด', 'เหลือยกมา', 'ต้องเตรียม', 'หน่วย', ...plan.rounds.map(r => `${r.label} (${r.ready})`)],
+      ...plan.items.map(it => [it.label, n(it.raw), n(it.need), n(it.carry), n(it.batches), it.batchUnit, ...plan.rounds.map(r => n(r.cook[it.key]))]),
+      [],
+      ['เมนู', 'คาดว่าขาย'],
+      ...settings.menus.map(m => [m.label, n(plan.menu[m.key], 1)]),
+      [],
+      ['น้ำจิ้ม / ซุป / อื่น ๆ (ประมาณจากที่เคยเตรียม)', 'จำนวน', 'หน่วย'],
+      ...extras.map(e => [e.label, n(e.batches), e.unit]),
+    ];
+    const hist = [['วันที่', 'วัน', 'ใช้เฉลี่ย', 'ชุดที่ขาย', 'ยอดขาย',
+      ...INGREDIENTS.flatMap(i => [`${i.label} ตามสูตร`, `${i.label} เตรียมจริง`])],
+      ...history.map(d => [d.date, WEEKDAYS[weekdayOf(d.date)], excluded.includes(d.date) ? 'ตัดออก' : '', d.sets, n(d.revenue, 0),
+        ...INGREDIENTS.flatMap(i => [n(d.need[i.key]), d.prep[i.key] ? n(d.prep[i.key]) : ''])])];
+    const wb = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    sheet['!cols'] = [{ wch: 38 }, ...Array(8).fill({ wch: 18 })];
+    XLSX.utils.book_append_sheet(wb, sheet, 'แพลนเตรียม');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hist), 'ย้อนหลัง');
+    XLSX.writeFile(wb, `chicken_plan_${branchName}_${planDate}.xlsx`);
+  };
+
+  const dayChip = d => {
+    const off = excluded.includes(d.date);
+    return (
+      <button key={d.date} onClick={() => toggleDay(d.date)} aria-pressed={!off}
+        title={off ? 'ตัดออกอยู่ — กดเพื่อเอากลับมาเฉลี่ย' : 'กดเพื่อตัดวันนี้ออกจากค่าเฉลี่ย (เช่น วันมีงาน/อีเวนต์)'}
+        className={`px-3 py-1.5 rounded-lg border text-sm ${off ? 'border-slate-200 bg-slate-50 text-slate-400 line-through' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
+        {dateLabel(d.date)} · <b>{f0(d.sets)}</b> ชุด
+      </button>
+    );
+  };
+
+  const maxHour = Math.max(1, ...(plan?.hourly || []).map(h => h.sets));
+
+  return (
+    <div className="space-y-4">
+      {/* ── ตัวกรอง ── */}
+      <div className={`${card} flex flex-wrap items-end gap-3`}>
+        <label className="text-xs font-bold text-slate-500">
+          <span className="block mb-1">สาขา</span>
+          <select value={outlet} onChange={e => { setRaw(null); setOutlet(e.target.value); }} className={`${input} min-w-[120px]`}>
+            {!branches.length && <option value="">{branchLoading ? 'กำลังโหลด…' : 'ไม่พบสาขา HumLai'}</option>}
+            {branches.map(b => <option key={b.code} value={String(b.outletId)}>{b.name ? `${b.code} — ${b.name}` : b.code}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-bold text-slate-500">
+          <span className="block mb-1">เตรียมสำหรับวันที่</span>
+          <input type="date" value={planDate} onChange={e => setPlanDate(e.target.value)} className={input} />
+        </label>
+        <label className="text-xs font-bold text-slate-500">
+          <span className="block mb-1">ดูยอดขายย้อนหลัง</span>
+          <select value={weeks} onChange={e => setWeeks(Number(e.target.value))} className={input}>
+            {[2, 4, 6, 8].map(w => <option key={w} value={w}>{w} สัปดาห์</option>)}
+          </select>
+        </label>
+        <button onClick={() => setReload(n => n + 1)} disabled={loading || !outlet}
+          className="border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 font-bold text-sm rounded-lg px-3 py-2 flex items-center gap-2">
+          {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />} {loading ? 'กำลังดึงข้อมูล' : 'ดึงใหม่'}
+        </button>
+        <button onClick={exportExcel} disabled={!plan || loading}
+          className="ml-auto border border-emerald-300 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 font-bold text-sm rounded-lg px-4 py-2 flex items-center gap-2">
+          <Download size={15} /> Export Excel
+        </button>
+      </div>
+
+      {warnings.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-800 rounded-xl p-3 text-xs">
+          <div className="font-bold flex items-center gap-1.5 mb-1"><AlertTriangle size={14} /> ดึงข้อมูลได้ไม่ครบ — ช่วงด้านล่างไม่ได้อยู่ในแพลนนี้</div>
+          <ul className="list-disc pl-5 space-y-0.5">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        </div>
+      )}
+
+      <div className="inline-flex flex-wrap bg-slate-100 rounded-lg p-1">
+        {TABS.map(t => (
+          <button key={t.key} onClick={() => setTab(t.key)}
+            className={`px-3 py-1.5 text-sm font-bold rounded-md ${tab === t.key ? 'bg-white text-amber-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {!raw && tab !== 'settings' && (
+        <div className={`${card} p-10 text-center text-sm text-slate-500`}>
+          {outlet || branchLoading ? <span className="inline-flex items-center gap-2"><Loader2 size={16} className="animate-spin" /> กำลังดึงยอดขายย้อนหลัง</span>
+            : 'ไม่พบสาขาที่ขายผ่าน HumLaiPOS ในทะเบียนสาขา'}
+        </div>
+      )}
+
+      {/* ════════ แพลน ════════ */}
+      {raw && tab === 'plan' && (
+        <>
+          <div className={`${card} space-y-3`}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <div>
+                <div className="text-sm text-slate-500">วัน{WEEKDAYS[wd]} {dateLabel(planDate)} คาดว่าขาย</div>
+                <div className="text-3xl font-bold text-slate-900">{plan ? f0(plan.sets) : '–'} <span className="text-base font-normal text-slate-500">ชุด{plan ? ` · ประมาณ ${f0(plan.revenue)} บาท` : ''}</span></div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex bg-slate-100 rounded-lg p-1">
+                  {MODES.map(m => (
+                    <button key={m.key} onClick={() => { setMode(m.key); setTarget(''); }}
+                      className={`px-3 py-1.5 text-sm rounded-md ${mode === m.key ? 'bg-white text-amber-700 font-bold shadow-sm' : 'text-slate-500'}`}>{m.label}</button>
+                  ))}
+                </div>
+                {mode !== 'auto' && (
+                  <label className="text-sm text-slate-600 flex items-center gap-2">
+                    <input type="number" min="0" value={target} onChange={e => setTarget(e.target.value)} autoFocus
+                      aria-label={mode === 'baht' ? 'เป้ายอดขาย บาท' : 'จำนวนชุด'}
+                      placeholder={plan ? String(Math.round(mode === 'baht' ? plan.avgRevenue : plan.avgSets)) : ''} className={`${input} w-28`} />
+                    {mode === 'baht' ? `บาท (เฉลี่ย ${plan ? f0(plan.perSet) : '–'} บาทต่อชุด)` : 'ชุด'}
+                  </label>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-500">เฉลี่ยจากวัน{WEEKDAYS[wd]}ที่ผ่านมา (กดเพื่อตัดวันพิเศษออก)</span>
+              {sameDays.length ? sameDays.map(dayChip) : <span className="text-slate-400">ไม่มีข้อมูล</span>}
+            </div>
+            {plan && BASIS_NOTE[plan.base.basis] && (
+              <div className="text-sm text-amber-800 flex items-center gap-1.5"><AlertTriangle size={14} /> {BASIS_NOTE[plan.base.basis]} ({plan.base.list.length} วัน)</div>
+            )}
+            {plan && plan.base.basis === 'same' && plan.base.list.length === 1 && (
+              <div className="text-sm text-amber-800 flex items-center gap-1.5"><AlertTriangle size={14} /> มีข้อมูลแค่ 1 วัน ตัวเลขอาจแกว่ง ควรดูร่วมกับหน้างาน</div>
+            )}
+          </div>
+
+          {!plan ? (
+            <div className={`${card} p-10 text-center text-sm text-slate-500`}>ไม่มีวันให้เฉลี่ย ลองเพิ่มจำนวนสัปดาห์ หรือเอาวันที่ตัดออกกลับเข้ามา</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {plan.items.map(it => (
+                  <div key={it.key} className={card}>
+                    <div className="text-sm font-bold text-slate-700">{it.label}</div>
+                    <div className="text-2xl font-bold text-slate-900 mt-1">{amountText(it)}</div>
+                    <div className="text-xs text-slate-500">{amountSub(it)}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className={card}>
+                <h3 className="font-bold text-slate-800">ต้องเตรียมรอบไหน เท่าไหร่</h3>
+                <p className="text-xs text-slate-500 mb-3">รวมเผื่อขาด {f1(settings.buffer)}% แล้ว · ปัดขึ้นทีละครึ่ง โดยหักของที่ปัดเกินจากรอบก่อน</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr>
+                      <th className={`${th} text-left`}>รอบ</th>
+                      <th className={`${th} text-right`}>คาดว่าขาย</th>
+                      {plan.items.map(it => <th key={it.key} className={`${th} text-right`}>{it.label} ({it.batchUnit})</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {plan.rounds.map(r => (
+                        <tr key={r.key}>
+                          <td className={td}><b className="block text-slate-800">{r.label}</b><span className="block text-xs text-slate-500">{r.ready}</span><span className="block text-xs text-slate-500">{r.cover}</span></td>
+                          <td className={num}>{f0(r.sets)} ชุด</td>
+                          {plan.items.map(it => <td key={it.key} className={`${num} font-bold text-slate-900`}>{f1dash(r.cook[it.key])}</td>)}
+                        </tr>
+                      ))}
+                      <tr className="bg-amber-50">
+                        <td className={`${td} font-bold`}>รวมทั้งวัน</td>
+                        <td className={`${num} font-bold`}>{f0(plan.sets)} ชุด</td>
+                        {plan.items.map(it => <td key={it.key} className={`${num} font-bold`}>{f1dash(it.batches)}</td>)}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className={card}>
+                <h3 className="font-bold text-slate-800">ที่มาของตัวเลข และของเหลือยกมา</h3>
+                <p className="text-xs text-slate-500 mb-3">ใส่ของที่เหลือจากเมื่อวาน ระบบหักออกจากรอบแรกให้เอง</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr>
+                      <th className={`${th} text-left`}>วัตถุดิบ</th>
+                      <th className={`${th} text-right`}>น้ำหนักสุกที่เสิร์ฟ</th>
+                      <th className={`${th} text-right`}>ใช้ตามสูตร</th>
+                      <th className={`${th} text-right`}>รวมเผื่อขาด</th>
+                      <th className={`${th} text-right`}>เหลือยกมา</th>
+                      <th className={`${th} text-right`}>ต้องเตรียม</th>
+                      <th className={`${th} text-right`}>วันเดียวกันที่ผ่านมาเตรียมจริง</th>
+                    </tr></thead>
+                    <tbody>
+                      {plan.items.map(it => {
+                        const unit = it.key === 'rice' ? 'หม้อ' : 'กก.ดิบ';
+                        return (
+                          <tr key={it.key}>
+                            <td className={`${td} font-bold text-slate-800`}>{it.label}</td>
+                            <td className={num}>{f1(it.cooked)} กก.</td>
+                            <td className={num}>{f1(it.raw)} {unit}</td>
+                            <td className={num}>{f1(it.need)} {unit}</td>
+                            <td className={num}>
+                              <input type="number" min="0" step="0.5" value={carry[it.key] ?? ''} placeholder="0" aria-label={`${it.label} เหลือยกมา (${unit})`}
+                                onChange={e => setCarry(c => ({ ...c, [it.key]: e.target.value }))} className={`${input} w-20 text-right`} /> {unit}
+                            </td>
+                            <td className={`${num} font-bold text-slate-900`}>{f1(it.amount)} {unit}</td>
+                            <td className={`${num} text-slate-500`}>{it.pastPrep === null ? 'ไม่ได้บันทึก' : `${f1(it.pastPrep)} ${unit}`}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <div className={card}>
+                  <h3 className="font-bold text-slate-800 mb-3">ชุดข้าวที่คาดว่าขายต่อชั่วโมง</h3>
+                  <div className="flex items-end gap-1 h-44 border-b border-slate-300" onMouseLeave={() => setHover(null)}>
+                    {plan.hourly.map(h => (
+                      <div key={h.hour} className="relative flex-1 h-full flex flex-col justify-end items-center"
+                        onMouseEnter={() => setHover(h.hour)} onFocus={() => setHover(h.hour)} onBlur={() => setHover(null)} tabIndex={0}
+                        aria-label={`${h.hour}:00 ถึง ${h.hour}:59 ${f1(h.sets)} ชุด`}>
+                        {hover === h.hour && (
+                          <div className="absolute top-0 z-10 bg-slate-800 text-white text-xs rounded px-2 py-1 whitespace-nowrap pointer-events-none">
+                            {h.hour}:00–{h.hour}:59 · {f1(h.sets)} ชุด ({f1((h.sets / plan.sets) * 100)}%)
+                          </div>
+                        )}
+                        <span className="text-xs text-slate-600 tabular-nums mb-0.5">{f0(h.sets)}</span>
+                        <div className="w-full max-w-[24px] bg-amber-600 rounded-t" style={{ height: `${(h.sets / maxHour) * 72}%` }} />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-1 mt-1">
+                    {plan.hourly.map(h => <div key={h.hour} className="flex-1 text-center text-xs text-slate-500 tabular-nums">{h.hour}</div>)}
+                  </div>
+                  <div className="text-xs text-slate-400 text-center mt-1">ชั่วโมง (น.)</div>
+                </div>
+
+                <div className={card}>
+                  <h3 className="font-bold text-slate-800 mb-3">แต่ละเมนูที่คาดว่าขาย</h3>
+                  <table className="w-full text-sm">
+                    <thead><tr>
+                      <th className={`${th} text-left`}>เมนู</th>
+                      <th className={`${th} text-right`}>จำนวน</th>
+                      <th className={`${th} text-right`}>สัดส่วนในชุดข้าว</th>
+                    </tr></thead>
+                    <tbody>
+                      {settings.menus.filter(m => plan.menu[m.key] > 0).map(m => (
+                        <tr key={m.key}>
+                          <td className={td}>{m.label}</td>
+                          <td className={`${num} font-bold`}>{f1(plan.menu[m.key])}</td>
+                          <td className={`${num} text-slate-500`}>{m.set ? `${f1((plan.menu[m.key] / plan.sets) * 100)}%` : '–'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {extras.length > 0 && (
+                <div className={card}>
+                  <h3 className="font-bold text-slate-800">น้ำจิ้ม ซุป และอื่น ๆ</h3>
+                  <p className="text-xs text-slate-500 mb-3">ยังไม่มีสูตรต่อชุด จึงประมาณจากอัตราที่สาขาเคยเตรียมจริงต่อจำนวนชุดที่ขาย</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6">
+                    {extras.map(e => (
+                      <div key={e.key} className="flex justify-between gap-3 py-1.5 border-b border-slate-100 text-sm">
+                        <span className="text-slate-700">{e.label}</span>
+                        <span className="font-bold text-slate-900 whitespace-nowrap">{f1(e.batches)} {e.unit}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+
+      {/* ════════ ย้อนหลัง ════════ */}
+      {raw && tab === 'history' && (
+        <div className={card}>
+          <h3 className="font-bold text-slate-800">ขายไปเท่านี้ ควรใช้เท่าไหร่ และเตรียมจริงเท่าไหร่</h3>
+          <p className="text-xs text-slate-500 mb-3">สูตร = ยอดขายจริงของวันนั้น × กรัมต่อเสิร์ฟ ÷ yield (ไม่รวมเผื่อขาด) · จริง = ที่สาขาเตรียมตามที่บันทึกใน HumLai · ติ๊กออกเพื่อไม่ให้วันนั้นถูกนำไปเฉลี่ย</p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th className={`${th} text-left`} rowSpan={2}>ใช้เฉลี่ย</th>
+                  <th className={`${th} text-left`} rowSpan={2}>วันที่</th>
+                  <th className={`${th} text-right`} rowSpan={2}>ชุดที่ขาย</th>
+                  <th className={`${th} text-right`} rowSpan={2}>ยอดขาย</th>
+                  {INGREDIENTS.map(i => <th key={i.key} colSpan={2} className={`${th} text-center border-l border-slate-200`}>{i.label} ({i.key === 'rice' ? 'หม้อ' : 'กก.ดิบ'})</th>)}
+                </tr>
+                <tr>{INGREDIENTS.flatMap(i => [
+                  <th key={`${i.key}n`} className={`${th} text-right border-l border-slate-200`}>สูตร</th>,
+                  <th key={`${i.key}p`} className={`${th} text-right`}>จริง</th>,
+                ])}</tr>
+              </thead>
+              <tbody>
+                {history.map(d => {
+                  const off = excluded.includes(d.date);
+                  return (
+                    <tr key={d.date} className={off ? 'text-slate-400' : 'text-slate-800'}>
+                      <td className={td}><input type="checkbox" checked={!off} onChange={() => toggleDay(d.date)} aria-label={`ใช้วันที่ ${dateLabel(d.date)} ในค่าเฉลี่ย`} className="accent-amber-600 w-4 h-4" /></td>
+                      <td className={td}>{WEEKDAYS[weekdayOf(d.date)]} {dateLabel(d.date)}</td>
+                      <td className={`${num} font-bold`}>{f0(d.sets)}</td>
+                      <td className={num}>{f0(d.revenue)}</td>
+                      {INGREDIENTS.flatMap(i => [
+                        <td key={`${i.key}n`} className={`${num} border-l border-slate-100`}>{f1dash(d.need[i.key])}</td>,
+                        <td key={`${i.key}p`} className={num}>{f1dash(d.prep[i.key])}</td>,
+                      ])}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ════════ สูตร ════════ */}
+      {tab === 'settings' && (
+        <div className={`${card} space-y-5`}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-800 flex items-center gap-2"><Settings2 size={17} className="text-amber-600" /> สูตรและค่าตั้ง</h3>
+              <p className="text-xs text-slate-500">ค่าตั้งต้นมาจากไฟล์ Excel ของสาขา · แก้แล้วแพลนเปลี่ยนทันที · เก็บไว้ในเครื่องนี้เท่านั้น</p>
+            </div>
+            <button onClick={() => saveSettings(DEFAULT_SETTINGS)} className="border border-slate-300 text-slate-600 hover:bg-slate-50 text-sm font-bold rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+              <RotateCcw size={14} /> คืนค่าตั้งต้น
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              ['Yield ไก่ต้ม', '%', settings.yields.boiled, v => ({ yields: { ...settings.yields, boiled: v } })],
+              ['Yield ไก่ทอด', '%', settings.yields.fried, v => ({ yields: { ...settings.yields, fried: v } })],
+              ['Yield ตับ', '%', settings.yields.liver, v => ({ yields: { ...settings.yields, liver: v } })],
+              ['เผื่อขาด', '%', settings.buffer, v => ({ buffer: v })],
+              ['ไก่ต้ม 1 สูตร', 'กก.ดิบ', settings.boiledBatchKg, v => ({ boiledBatchKg: v })],
+              ['ข้าว 1 หม้อ ใช้ข้าวสาร', 'กก.', settings.riceDryKg, v => ({ riceDryKg: v })],
+              ['ข้าว 1 หม้อ ตักเสิร์ฟได้', 'กก.', settings.riceCookedKg, v => ({ riceCookedKg: v })],
+            ].map(([label, unit, value, patch]) => (
+              <label key={label} className="text-xs font-bold text-slate-500">
+                <span className="block mb-1">{label} ({unit})</span>
+                <input type="number" min="0" step="any" value={value} onChange={e => saveSettings({ ...settings, ...patch(e.target.value) })} className={`${input} w-full`} />
+              </label>
+            ))}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr>
+                <th className={`${th} text-left`}>เมนู (กรัมสุกต่อเสิร์ฟ)</th>
+                {INGREDIENTS.map(i => <th key={i.key} className={`${th} text-right`}>{i.label}</th>)}
+              </tr></thead>
+              <tbody>
+                {settings.menus.map(m => (
+                  <tr key={m.key}>
+                    <td className={`${td} text-slate-800`}>{m.label}</td>
+                    {INGREDIENTS.map(i => (
+                      <td key={i.key} className={num}>
+                        <input type="number" min="0" value={m[i.key]} aria-label={`${m.label} ใช้${i.label} กรัม`}
+                          onChange={e => saveSettings({ ...settings, menus: settings.menus.map(x => (x.key === m.key ? { ...x, [i.key]: e.target.value } : x)) })}
+                          className={`${input} w-20 text-right`} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
