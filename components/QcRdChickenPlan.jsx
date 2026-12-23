@@ -477,7 +477,7 @@ export default function QcRdChickenPlan() {
 
                 <div className={card}>
                   <h3 className="font-bold text-slate-800 mb-3">แต่ละเมนูที่คาดว่าขาย</h3>
-                  <table className="w-full text-sm">
+                  <div className="overflow-x-auto"><table className="w-full text-sm">
                     <thead><tr>
                       <th className={`${th} text-left`}>เมนู</th>
                       <th className={`${th} text-right`}>จำนวน</th>
@@ -492,7 +492,7 @@ export default function QcRdChickenPlan() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></div>
                 </div>
               </div>
 
