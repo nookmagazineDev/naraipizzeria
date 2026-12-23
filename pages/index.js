@@ -45,7 +45,8 @@ import {
   ExternalLink,
   Coins,
   Trash2,
-  Printer
+  Printer,
+  ChefHat
 } from 'lucide-react';
 import StockList from '../components/StockList';
 import StockTotalList from '../components/StockTotalList';
@@ -70,6 +71,7 @@ import CostDrillModal from '../components/CostDrillModal';
 import QcRdMenu from '../components/QcRdMenu';
 import QcRdItems from '../components/QcRdItems';
 import QcRdProduction from '../components/QcRdProduction';
+import QcRdChickenPlan from '../components/QcRdChickenPlan';
 import QcRdPrepWaste from '../components/QcRdPrepWaste';
 import AiNarai from '../components/AiNarai';
 import PlanList from '../components/PlanList';
@@ -756,7 +758,7 @@ const MENU_ICONS = {
   stockList: PackageSearch, stockTotal: Eye, stockUsagePerHead: BarChart3, monthEnd: Calendar, scrapReport: ArrowRightLeft,
   employeeList: Users, attendance: Fingerprint, salaryReport: Wallet, uniformReport: ShoppingBag, branchList: Building2,
   branchUsers: KeyRound,
-  qcrdMenu: FileText, qcrdItems: PackageSearch, qcrdProduction: BarChart3, qcrdPrepWaste: Trash2, qcrdOrderWeb: Truck,
+  qcrdMenu: FileText, qcrdItems: PackageSearch, qcrdProduction: BarChart3, qcrdPrepWaste: Trash2, qcrdChickenPlan: ChefHat, qcrdOrderWeb: Truck,
   planList: ClipboardList, branchRequisition: PackageOpen,
   fcDashboard: LayoutDashboard, fcReport: FileText, fcDaily: Receipt,
   fcSales: TrendingUp, fcDetail: Layers, fcExpense: DollarSign,
@@ -2923,6 +2925,7 @@ export default function App() {
                 {activeTab === 'qcrdItems' && <ClipboardList size={20} className="text-amber-600" />}
                 {activeTab === 'qcrdProduction' && <BarChart3 size={20} className="text-amber-600" />}
                 {activeTab === 'qcrdPrepWaste' && <Trash2 size={20} className="text-amber-600" />}
+                {activeTab === 'qcrdChickenPlan' && <ChefHat size={20} className="text-amber-600" />}
                 {activeTab === 'planList' && <ShoppingBag size={20} className="text-amber-600" />}
                 {activeTab === 'branchRequisition' && <PackageOpen size={20} className="text-amber-600" />}
                 {activeTab === 'fcDashboard' && <LayoutDashboard size={20} className="text-emerald-600" />}
@@ -2958,6 +2961,7 @@ export default function App() {
                   : activeTab === 'qcrdItems' ? 'QC/RD — วัตถุดิบ'
                   : activeTab === 'qcrdProduction' ? 'QC/RD — รายงานการผลิต (ครัวกลาง)'
                   : activeTab === 'qcrdPrepWaste' ? 'QC/RD — รายงานการเตรียมกับทิ้ง (โต๊ะ 500 / 600)'
+                  : activeTab === 'qcrdChickenPlan' ? 'QC/RD — แพลนเตรียมข้าวมันไก่'
                   : activeTab === 'planList' ? 'จัดซื้อ — แพลนสินค้า'
                   : activeTab === 'branchRequisition' ? 'จัดซื้อ — เบิกของสาขา'
                   : activeTab === 'userList' ? 'จัดการผู้ใช้และสิทธิ์'
@@ -3068,6 +3072,8 @@ export default function App() {
             {activeTab === 'qcrdProduction' && <QcRdProduction />}
             {/* รายการโต๊ะ 500 (เตรียม) / 600 (ทิ้ง) ของสาขาชาบู จาก POS (ดู lib/prepWasteReport.js) */}
             {activeTab === 'qcrdPrepWaste' && <QcRdPrepWaste />}
+            {/* แพลนต้มไก่/หุงข้าวของสาขาข้าวมันไก่ (HumLai) จากยอดขายย้อนหลัง (ดู lib/chickenPlan.js) */}
+            {activeTab === 'qcrdChickenPlan' && <QcRdChickenPlan />}
 
             {/* AI NARAI: แชทถามข้อมูลด้วย Gemini */}
             {activeTab === 'aiNarai' && <AiNarai />}
