@@ -82,7 +82,7 @@ import { MENU_GROUPS, MENU_LABELS, ROLE_ADMIN, firstAllowedMenu, hasPerm } from 
 import { FALLBACK_BRANCHES } from '../lib/branches';
 import { isIncludedBranch } from '../lib/excludedBranches';
 // กติกาตัดบิลชุดเดียวกับยอดขายในหน้ารายละเอียดค่าแรง (ดูสแกนหน้า) — แก้ที่ lib/salesRules.js ที่เดียว
-import { EXCLUDE_TABLES, EXCLUDE_TABLE_NAME, lumpSumBillChecker, applyVoucher1 } from '../lib/salesRules';
+import { EXCLUDE_TABLES, EXCLUDE_TABLE_NAME, lumpSumBillChecker, applyVoucher1, tableOrderType } from '../lib/salesRules';
 import { detailKind, DETAIL_KIND_LABEL, hhmmOf, inTimeRange } from '../lib/prepWasteReport';
 import {
   OPEN_DATE_BUFFER_DAYS, addDaysStr, dateFromRow, fetchChunkJson, getChunks, normalizeArray,
@@ -598,6 +598,7 @@ const splitDateTime = (v) => {
   const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/.exec(s);
   return m ? [m[1], m[2] || ''] : ['', s];
 };
+const MONEY_TYPES = new Set(['money', 'money_bold', 'amount', 'bill', 'percent']);
 const dateLabelOf = (label) => (label.startsWith('เวลา') ? `วันที่${label.slice(4)}` : `${label} (วันที่)`);
 
 const DETAIL_COLUMNS = [
@@ -1424,7 +1425,7 @@ export default function App() {
     // Map checkID -> tableID
     const checkTableIDMap = {};
     salesRaw.forEach(row => {
-      checkTableIDMap[String(row.checkID)] = parseInt(row.tableID || row.TableID || 0);
+      checkTableIDMap[String(row.checkID)] = tableOrderType(row.tableID ?? row.TableID);
     });
 
     detailRaw.forEach(r => {
@@ -1442,10 +1443,10 @@ export default function App() {
 
       if (isPrepKgItem(code)) { map[key].prepCost += cost; return; }   // ต้นทุนโต๊ะเตรียม(กก) แยก
 
-      const tid = checkTableIDMap[String(r.chkCheckID)] || 0;
-      if (tid === 300) {
+      const kind = checkTableIDMap[String(r.chkCheckID)] || 'dineIn';
+      if (kind === 'takeHome') {
         map[key].takeHomeCost += cost;
-      } else if (tid === 400 || tid === 401) {
+      } else if (kind === 'delivery') {
         map[key].deliveryCost += cost;
       } else {
         map[key].dineInCost += cost;
@@ -1562,12 +1563,12 @@ export default function App() {
         serviceChg += fee;
         const net = billTotal - vat - fee;
 
-        const tid = parseInt(r.tableID || r.TableID || 0);
-        // โต๊ะ 800 = ออเดอร์เพิ่มเติม XUM (Google Sheet) → นับเข้า Take-Home (net = ยอดก่อน VAT)
-        if (tid === 300 || tid === 800) {
+        // โต๊ะ 800 = ออเดอร์เพิ่มเติม XUM (Google Sheet) → นับเข้า Take-Home (net = ยอดก่อน VAT) · ดู tableOrderType
+        const kind = tableOrderType(r.tableID ?? r.TableID);
+        if (kind === 'takeHome') {
           takeHome += net;
           takeHomeBills++;
-        } else if (tid === 400 || tid === 401) {
+        } else if (kind === 'delivery') {
           delivery += net;
           deliveryBills++;
         } else {
@@ -2455,12 +2456,14 @@ export default function App() {
           val = val ? (r.billVoided ? `ยกเลิกทั้งบิล${r.voidType ? ' — ' + r.voidType : ''}` : 'ยกเลิก') : 'ปกติ';
         } else if (c.key === 'voidCount' && r.billVoided) {
           val = `ยกเลิกทั้งบิล (ไม่นับยอด)${r.voidTypes ? ' — ' + r.voidTypes : ''}${r.voidTime ? ' · ' + r.voidTime : ''}`;
-        } else if (DATETIME_KEYS.has(c.key)) {
+        } else if (c.type === 'datetime' && DATETIME_KEYS.has(c.key)) {
           const [d, t] = splitDateTime(val);
           obj[dateLabelOf(c.label)] = d;
           obj[c.label] = t;
           return;
         }
+        // ยอดเงิน/เปอร์เซ็นต์ปัด 2 ตำแหน่ง — ผลบวกทศนิยมได้ค่าอย่าง 1352.5799999999992 ไปโผล่ในไฟล์
+        if (typeof val === 'number' && MONEY_TYPES.has(c.type)) val = Math.round(val * 100) / 100;
         obj[c.label] = val ?? '';
       });
       return obj;
@@ -3216,13 +3219,13 @@ export default function App() {
                     )}
                     onClick={() => {
                       if (activeTab === 'sales') {
-                        exportXLSX(filteredSales, SALES_COLUMNS.map(c => ({ key: c.key, label: c.label })), 'sales_report');
+                        exportXLSX(filteredSales, SALES_COLUMNS.map(c => ({ key: c.key, label: c.label, type: c.type })), 'sales_report');
                       } else if (activeTab === 'dailySale') {
-                        exportXLSX(filteredDailyReport, DAILY_COLUMNS.map(c => ({ key: c.key, label: c.label })), 'daily_sales_report');
+                        exportXLSX(filteredDailyReport, DAILY_COLUMNS.map(c => ({ key: c.key, label: c.label, type: c.type })), 'daily_sales_report');
                       } else if (activeTab === 'itemSearch') {
                         exportItemXLSX();
                       } else {
-                        exportXLSX(filteredDetails, DETAIL_COLUMNS.map(c => ({ key: c.key, label: c.label })), 'detail_report', { outletNameOnly: true });
+                        exportXLSX(filteredDetails, DETAIL_COLUMNS.map(c => ({ key: c.key, label: c.label, type: c.type })), 'detail_report', { outletNameOnly: true });
                       }
                     }}
                     className="flex-1 lg:flex-none border border-emerald-200 hover:bg-emerald-50 disabled:bg-slate-50 disabled:border-slate-100 disabled:text-slate-400 text-emerald-700 font-semibold text-sm px-5 py-2.5 rounded-xl transition-all flex items-center justify-center gap-2"
@@ -4416,25 +4419,19 @@ export default function App() {
                                 <td className="px-3 py-2 whitespace-nowrap font-mono">{row.outletID}</td>
                                 <td className="px-3 py-2 whitespace-nowrap text-slate-900 font-semibold">{row.name}</td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Dine-In', r => {
-                                    const t = parseInt(r.tableID || r.TableID || 0);
-                                    return t !== 300 && t !== 400 && t !== 401;
-                                  })}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Dine-In', r => tableOrderType(r.tableID ?? r.TableID) === 'dineIn')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-amber-600 hover:text-amber-800 hover:underline font-bold transition-all"
                                 >
                                   {fmtMoney(row.dineIn)}
                                 </td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Take-Home', r => parseInt(r.tableID || r.TableID || 0) === 300)}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Take-Home', r => tableOrderType(r.tableID ?? r.TableID) === 'takeHome')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-amber-600 hover:text-amber-800 hover:underline font-bold transition-all"
                                 >
                                   {fmtMoney(row.takeHome)}
                                 </td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Delivery', r => {
-                                    const t = parseInt(r.tableID || r.TableID || 0);
-                                    return t === 400 || t === 401;
-                                  })}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ยอดขาย Delivery', r => tableOrderType(r.tableID ?? r.TableID) === 'delivery')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-amber-600 hover:text-amber-800 hover:underline font-bold transition-all"
                                 >
                                   {fmtMoney(row.delivery)}
@@ -4467,31 +4464,25 @@ export default function App() {
                                 <td className="px-3 py-2 whitespace-nowrap text-right font-mono font-semibold text-slate-700">{fmtNum(row.totalCovers)}</td>
                                 
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'จำนวนบิล Take-Home', r => parseInt(r.tableID || r.TableID || 0) === 300)}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'จำนวนบิล Take-Home', r => tableOrderType(r.tableID ?? r.TableID) === 'takeHome')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-slate-700 hover:text-slate-900 hover:underline font-semibold transition-all"
                                 >
                                   {fmtNum(row.takeHomeBills)}
                                 </td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ต้นทุน Take-Home', r => parseInt(r.tableID || r.TableID || 0) === 300)}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ต้นทุน Take-Home', r => tableOrderType(r.tableID ?? r.TableID) === 'takeHome')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-rose-600 hover:text-rose-800 hover:underline font-semibold transition-all"
                                 >
                                   {fmtMoney(row.takeHomeCost)}
                                 </td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'จำนวนบิล Delivery', r => {
-                                    const t = parseInt(r.tableID || r.TableID || 0);
-                                    return t === 400 || t === 401;
-                                  })}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'จำนวนบิล Delivery', r => tableOrderType(r.tableID ?? r.TableID) === 'delivery')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-slate-700 hover:text-slate-900 hover:underline font-semibold transition-all"
                                 >
                                   {fmtNum(row.deliveryBills)}
                                 </td>
                                 <td 
-                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ต้นทุน Delivery', r => {
-                                    const t = parseInt(r.tableID || r.TableID || 0);
-                                    return t === 400 || t === 401;
-                                  })}
+                                  onClick={() => handleDailyCellClick(row.date, row.outletID, 'ต้นทุน Delivery', r => tableOrderType(r.tableID ?? r.TableID) === 'delivery')}
                                   className="px-3 py-2 whitespace-nowrap text-right font-mono cursor-pointer text-rose-600 hover:text-rose-800 hover:underline font-semibold transition-all"
                                 >
                                   {fmtMoney(row.deliveryCost)}
