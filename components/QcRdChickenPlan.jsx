@@ -344,15 +344,24 @@ export default function QcRdChickenPlan() {
             <div className={`${card} p-10 text-center text-sm text-slate-500`}>ไม่มีวันให้เฉลี่ย ลองเพิ่มจำนวนสัปดาห์ หรือเอาวันที่ตัดออกกลับเข้ามา</div>
           ) : (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                {plan.items.map(it => (
-                  <div key={it.key} className={card}>
-                    <div className="text-sm font-bold text-slate-700">{it.label}</div>
-                    <div className="text-2xl font-bold text-slate-900 mt-1">{amountText(it)}</div>
-                    <div className="text-xs text-slate-500">{amountSub(it)}</div>
+              {[
+                ['วัตถุดิบหลัก', 'lg:grid-cols-5', plan.items.map(it => [it.key, it.label, amountText(it), amountSub(it)])],
+                ['น้ำจิ้มและเครื่องเคียง', 'lg:grid-cols-6', plan.sauces.map(it => [it.key, it.label, `${f1(it.batches)} ${it.unit}`, `ใช้ตามสูตร ${f1(it.raw)} ${it.unit}`])],
+                ['เครื่องดื่มและอื่น ๆ (ยังไม่มีสูตรต่อชุด ประมาณจากที่สาขาเคยเตรียม)', 'lg:grid-cols-6', extras.map(e => [e.key, e.label, `${f1(e.batches)} ${e.unit}`, 'ประมาณการ'])],
+              ].filter(([, , list]) => list.length).map(([title, cols, list]) => (
+                <section key={title}>
+                  <h3 className="text-sm font-bold text-slate-600 mb-2">{title}</h3>
+                  <div className={`grid grid-cols-2 sm:grid-cols-3 ${cols} gap-3`}>
+                    {list.map(([key, label, amount, sub]) => (
+                      <div key={key} className={card}>
+                        <div className="text-sm font-bold text-slate-700">{label}</div>
+                        <div className="text-2xl font-bold text-slate-900 mt-1">{amount}</div>
+                        <div className="text-xs text-slate-500">{sub}</div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                </section>
+              ))}
 
               <div className={card}>
                 <h3 className="font-bold text-slate-800">ต้องเตรียมรอบไหน เท่าไหร่</h3>
@@ -420,7 +429,7 @@ export default function QcRdChickenPlan() {
               </div>
 
               <div className={card}>
-                <h3 className="font-bold text-slate-800">น้ำจิ้มและเครื่องเคียง</h3>
+                <h3 className="font-bold text-slate-800">ที่มาของน้ำจิ้มและเครื่องเคียง และของเหลือยกมา</h3>
                 <p className="text-xs text-slate-500 mb-3">ทำครั้งเดียวใช้ทั้งวัน · รวมเผื่อขาด {f1(settings.buffer)}% แล้ว · ใส่ของที่เหลือจากเมื่อวานเพื่อหักออก</p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
@@ -495,21 +504,6 @@ export default function QcRdChickenPlan() {
                   </table></div>
                 </div>
               </div>
-
-              {extras.length > 0 && (
-                <div className={card}>
-                  <h3 className="font-bold text-slate-800">เครื่องดื่มและอื่น ๆ</h3>
-                  <p className="text-xs text-slate-500 mb-3">ยังไม่มีสูตรต่อชุด จึงประมาณจากอัตราที่สาขาเคยเตรียมจริงต่อจำนวนชุดที่ขาย</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6">
-                    {extras.map(e => (
-                      <div key={e.key} className="flex justify-between gap-3 py-1.5 border-b border-slate-100 text-sm">
-                        <span className="text-slate-700">{e.label}</span>
-                        <span className="font-bold text-slate-900 whitespace-nowrap">{f1(e.batches)} {e.unit}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </>
           )}
         </>
