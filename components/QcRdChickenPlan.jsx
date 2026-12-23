@@ -372,7 +372,7 @@ export default function QcRdChickenPlan() {
                       <thead><tr>
                         <th className={`${th} text-left`}>{title}</th>
                         <th className={`${th} text-right`}>คาดว่าขาย</th>
-                        {list.map(it => <th key={it.key} className={`${th} text-right`}>{it.label} ({it.batchUnit || it.unit})</th>)}
+                        {list.map(it => <th key={it.key} className={`${th} text-right`}>{it.label}<span className="block font-normal text-slate-500">{it.batchUnit || it.unit}</span></th>)}
                       </tr></thead>
                       <tbody>
                         {plan.rounds.map(r => (
