@@ -346,7 +346,7 @@ export default function QcRdChickenPlan() {
             <>
               {[
                 ['วัตถุดิบหลัก', 'lg:grid-cols-5', plan.items.map(it => [it.key, it.label, amountText(it), amountSub(it)])],
-                ['น้ำจิ้มและเครื่องเคียง', 'lg:grid-cols-6', plan.sauces.map(it => [it.key, it.label, `${f1(it.batches)} ${it.unit}`, `ใช้ตามสูตร ${f1(it.raw)} ${it.unit}`])],
+                ['น้ำจิ้มและเครื่องเคียง', 'lg:grid-cols-4 xl:grid-cols-7', plan.sauces.map(it => [it.key, it.label, `${f1(it.batches)} ${it.unit}`, `ใช้ตามสูตร ${f1(it.raw)} ${it.unit}`])],
                 ['เครื่องดื่มและอื่น ๆ (ยังไม่มีสูตรต่อชุด ประมาณจากที่สาขาเคยเตรียม)', 'lg:grid-cols-6', extras.map(e => [e.key, e.label, `${f1(e.batches)} ${e.unit}`, 'ประมาณการ'])],
               ].filter(([, , list]) => list.length).map(([title, cols, list]) => (
                 <section key={title}>
