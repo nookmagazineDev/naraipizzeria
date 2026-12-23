@@ -13,7 +13,7 @@ import * as XLSX from 'xlsx-js-style';
 import { useBranches } from '../lib/useBranches';
 import { dateLabel } from '../lib/thaiDate';
 import {
-  DEFAULT_SETTINGS, INGREDIENTS, EXTRA_COLS, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, extraQty, needOf,
+  DEFAULT_SETTINGS, INGREDIENTS, EXTRA_COLS, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, extraQty, needOf, soupCupMl,
 } from '../lib/chickenPlan';
 
 const CHUNK_DAYS = 7;      // ดึงทีละสัปดาห์ — ก้อนเดียวทั้งเดือนใหญ่เกินเวลารอของ host API
@@ -190,7 +190,10 @@ export default function QcRdChickenPlan() {
   const amountSub = it => {
     if (it.key === 'boiled') return `ไก่ดิบ ${f1(it.amount)} กก.`;
     if (it.key === 'rice') return `ข้าวสาร ${f1(it.batches * settings.riceDryKg)} กก.`;
-    if (it.key === 'soup') return `${f1(it.batches * settings.soupPotL)} ลิตร`;
+    if (it.key === 'soup') {
+      const cups = (it.batches * settings.soupPotL * 1000) / (soupCupMl(settings) || 1);
+      return `น้ำซุป ${f1((cups * settings.soupBrothMl) / 1000)} ลิตร · เนื้อฟัก ${f1((cups * settings.soupMelonG) / 1000)} กก.`;
+    }
     return 'น้ำหนักดิบ';
   };
 
@@ -567,7 +570,9 @@ export default function QcRdChickenPlan() {
               ['ไก่ต้ม 1 สูตร', 'กก.ดิบ', settings.boiledBatchKg, v => ({ boiledBatchKg: v })],
               ['ข้าว 1 หม้อ ใช้ข้าวสาร', 'กก.', settings.riceDryKg, v => ({ riceDryKg: v })],
               ['ข้าว 1 หม้อ ตักเสิร์ฟได้', 'กก.', settings.riceCookedKg, v => ({ riceCookedKg: v })],
-              ['ซุปฟัก 1 หม้อ', 'ลิตร', settings.soupPotL, v => ({ soupPotL: v })],
+              ['ซุปฟัก 1 ถ้วย น้ำซุป', 'มล.', settings.soupBrothMl, v => ({ soupBrothMl: v })],
+              ['ซุปฟัก 1 ถ้วย ตัวฟัก', 'กรัม', settings.soupMelonG, v => ({ soupMelonG: v })],
+              ['ซุปฟัก 1 หม้อ ตักเสิร์ฟได้', 'ลิตร', settings.soupPotL, v => ({ soupPotL: v })],
             ].map(([label, unit, value, patch]) => (
               <label key={label} className="text-xs font-bold text-slate-500">
                 <span className="block mb-1">{label} ({unit})</span>
@@ -579,7 +584,7 @@ export default function QcRdChickenPlan() {
             <table className="w-full text-sm">
               <thead><tr>
                 <th className={`${th} text-left`}>เมนู (ปริมาณสุกต่อเสิร์ฟ)</th>
-                {INGREDIENTS.map(i => <th key={i.key} className={`${th} text-right`}>{i.label} ({i.key === 'soup' ? 'มล.' : 'กรัม'})</th>)}
+                {INGREDIENTS.map(i => <th key={i.key} className={`${th} text-right`}>{i.label} ({i.key === 'soup' ? 'ถ้วย' : 'กรัม'})</th>)}
               </tr></thead>
               <tbody>
                 {settings.menus.map(m => (
@@ -587,7 +592,7 @@ export default function QcRdChickenPlan() {
                     <td className={`${td} text-slate-800`}>{m.label}</td>
                     {INGREDIENTS.map(i => (
                       <td key={i.key} className={num}>
-                        <input type="number" min="0" value={m[i.key]} aria-label={`${m.label} ใช้${i.label} ${i.key === 'soup' ? 'มล.' : 'กรัม'}`}
+                        <input type="number" min="0" value={m[i.key]} aria-label={`${m.label} ใช้${i.label} ${i.key === 'soup' ? 'ถ้วย' : 'กรัม'}`}
                           onChange={e => saveSettings({ ...settings, menus: settings.menus.map(x => (x.key === m.key ? { ...x, [i.key]: e.target.value } : x)) })}
                           className={`${input} w-20 text-right`} />
                       </td>
