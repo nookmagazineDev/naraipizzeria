@@ -1,6 +1,6 @@
 // QC/RD › แพลนเตรียมข้าวมันไก่ — สาขาที่ขายผ่าน HumLaiPOS (เช่น UHC)
 //
-// แทนไฟล์ Excel ที่สาขาทำมือทุกสัปดาห์: เลือกวันที่จะเตรียม → ได้จำนวน ไก่ต้ม / ไก่ทอด / ตับ / ข้าว
+// แทนไฟล์ Excel ที่สาขาทำมือทุกสัปดาห์: เลือกวันที่จะเตรียม → ได้จำนวน ไก่ต้ม / ไก่ทอด / ตับ / ข้าว / ซุป
 // แยกเป็นรอบ (เปิดร้าน · บ่าย · รอบสุดท้าย) จากยอดขายจริงของวันเดียวกันในสัปดาห์ก่อน ๆ
 // การคิดเลขทั้งหมดอยู่ที่ lib/chickenPlan.js — ไฟล์นี้ดึงข้อมูลกับแสดงผลอย่างเดียว
 //
@@ -13,7 +13,7 @@ import * as XLSX from 'xlsx-js-style';
 import { useBranches } from '../lib/useBranches';
 import { dateLabel } from '../lib/thaiDate';
 import {
-  DEFAULT_SETTINGS, INGREDIENTS, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, needOf,
+  DEFAULT_SETTINGS, INGREDIENTS, EXTRA_COLS, WEEKDAYS, addDays, weekdayOf, summarizeDays, buildPlan, extraPlan, extraQty, needOf, soupCupMl,
 } from '../lib/chickenPlan';
 
 const CHUNK_DAYS = 7;      // ดึงทีละสัปดาห์ — ก้อนเดียวทั้งเดือนใหญ่เกินเวลารอของ host API
@@ -42,6 +42,7 @@ const localYmd = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toIS
 const f0 = n => Math.round(Number(n) || 0).toLocaleString('en-US');
 const f1 = n => (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 1 });
 const f1dash = n => (Math.abs(Number(n) || 0) < 0.05 ? '–' : f1(n));
+const rawUnit = it => (it.batchUnit === 'หม้อ' ? 'หม้อ' : 'กก.ดิบ');
 const read = (key, fallback) => {
   try { return JSON.parse(window.localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
@@ -149,7 +150,10 @@ export default function QcRdChickenPlan() {
   const extras = useMemo(() => (plan ? extraPlan(days, planDate, excluded, plan.sets) : []), [plan, days, planDate, excluded]);
   const history = useMemo(
     () => Object.values(days).filter(d => d.sets > 0).sort((a, b) => b.date.localeCompare(a.date))
-      .map(d => ({ ...d, need: needOf(d.menu, settings).raw })),
+      .map(d => ({
+        ...d, need: needOf(d.menu, settings).raw,
+        ext: Object.fromEntries(EXTRA_COLS.map(c => [c.key, extraQty(d, c)])),
+      })),
     [days, settings]
   );
 
@@ -169,8 +173,13 @@ export default function QcRdChickenPlan() {
       revenue: avg(list.map(d => d.revenue)),
       need: Object.fromEntries(INGREDIENTS.map(i => [i.key, avg(list.map(d => d.need[i.key]))])),
       prep: Object.fromEntries(INGREDIENTS.map(i => [i.key, avg(list.map(d => d.prep[i.key]).filter(v => v > 0))])),
+      // ของกลุ่มนี้ทำครั้งหนึ่งใช้หลายวัน วันที่ไม่ได้ทำจึงนับเป็น 0 — แต่เริ่มนับจากวันแรกที่สาขาเริ่มคีย์รายการนั้น
+      ext: Object.fromEntries(EXTRA_COLS.map(c => {
+        const first = history.filter(d => d.ext[c.key] > 0).at(-1)?.date;
+        return [c.key, first ? avg(list.filter(d => d.date >= first).map(d => d.ext[c.key])) : 0];
+      })),
     };
-  }, [shown, excluded]);
+  }, [shown, excluded, history]);
   const toggleWeekday = w => setWdSel(sel => (sel.includes(w) ? sel.filter(x => x !== w) : [...sel, w]));
 
   const wd = planDate ? weekdayOf(planDate) : 0;
@@ -181,6 +190,10 @@ export default function QcRdChickenPlan() {
   const amountSub = it => {
     if (it.key === 'boiled') return `ไก่ดิบ ${f1(it.amount)} กก.`;
     if (it.key === 'rice') return `ข้าวสาร ${f1(it.batches * settings.riceDryKg)} กก.`;
+    if (it.key === 'soup') {
+      const cups = (it.batches * settings.soupPotL * 1000) / (soupCupMl(settings) || 1);
+      return `น้ำซุป ${f1((cups * settings.soupBrothMl) / 1000)} ลิตร · เนื้อฟัก ${f1((cups * settings.soupMelonG) / 1000)} กก.`;
+    }
     return 'น้ำหนักดิบ';
   };
 
@@ -198,13 +211,15 @@ export default function QcRdChickenPlan() {
       ['เมนู', 'คาดว่าขาย'],
       ...settings.menus.map(m => [m.label, n(plan.menu[m.key], 1)]),
       [],
-      ['น้ำจิ้ม / ซุป / อื่น ๆ (ประมาณจากที่เคยเตรียม)', 'จำนวน', 'หน่วย'],
+      ['น้ำจิ้ม / เครื่องดื่ม / อื่น ๆ (ประมาณจากที่เคยเตรียม)', 'จำนวน', 'หน่วย'],
       ...extras.map(e => [e.label, n(e.batches), e.unit]),
     ];
     const hist = [['วันที่', 'วัน', 'ใช้เฉลี่ย', 'ชุดที่ขาย', 'ยอดขาย',
-      ...INGREDIENTS.flatMap(i => [`${i.label} ตามสูตร`, `${i.label} เตรียมจริง`])],
+      ...INGREDIENTS.flatMap(i => [`${i.label} ตามสูตร`, `${i.label} เตรียมจริง`]),
+      ...EXTRA_COLS.map(c => `${c.label} เตรียมจริง (${c.unit})`)],
       ...history.map(d => [d.date, WEEKDAYS[weekdayOf(d.date)], excluded.includes(d.date) ? 'ตัดออก' : '', d.sets, n(d.revenue, 0),
-        ...INGREDIENTS.flatMap(i => [n(d.need[i.key]), d.prep[i.key] ? n(d.prep[i.key]) : ''])])];
+        ...INGREDIENTS.flatMap(i => [n(d.need[i.key]), d.prep[i.key] ? n(d.prep[i.key]) : '']),
+        ...EXTRA_COLS.map(c => (d.ext[c.key] ? n(d.ext[c.key]) : ''))])];
     const wb = XLSX.utils.book_new();
     const sheet = XLSX.utils.aoa_to_sheet(rows);
     sheet['!cols'] = [{ wch: 38 }, ...Array(8).fill({ wch: 18 })];
@@ -322,7 +337,7 @@ export default function QcRdChickenPlan() {
             <div className={`${card} p-10 text-center text-sm text-slate-500`}>ไม่มีวันให้เฉลี่ย ลองเพิ่มจำนวนสัปดาห์ หรือเอาวันที่ตัดออกกลับเข้ามา</div>
           ) : (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 {plan.items.map(it => (
                   <div key={it.key} className={card}>
                     <div className="text-sm font-bold text-slate-700">{it.label}</div>
@@ -367,7 +382,7 @@ export default function QcRdChickenPlan() {
                   <table className="w-full text-sm">
                     <thead><tr>
                       <th className={`${th} text-left`}>วัตถุดิบ</th>
-                      <th className={`${th} text-right`}>น้ำหนักสุกที่เสิร์ฟ</th>
+                      <th className={`${th} text-right`}>ปริมาณที่เสิร์ฟ (สุก)</th>
                       <th className={`${th} text-right`}>ใช้ตามสูตร</th>
                       <th className={`${th} text-right`}>รวมเผื่อขาด</th>
                       <th className={`${th} text-right`}>เหลือยกมา</th>
@@ -376,11 +391,11 @@ export default function QcRdChickenPlan() {
                     </tr></thead>
                     <tbody>
                       {plan.items.map(it => {
-                        const unit = it.key === 'rice' ? 'หม้อ' : 'กก.ดิบ';
+                        const unit = rawUnit(it);
                         return (
                           <tr key={it.key}>
                             <td className={`${td} font-bold text-slate-800`}>{it.label}</td>
-                            <td className={num}>{f1(it.cooked)} กก.</td>
+                            <td className={num}>{f1(it.cooked)} {it.unit}</td>
                             <td className={num}>{f1(it.raw)} {unit}</td>
                             <td className={num}>{f1(it.need)} {unit}</td>
                             <td className={num}>
@@ -444,7 +459,7 @@ export default function QcRdChickenPlan() {
 
               {extras.length > 0 && (
                 <div className={card}>
-                  <h3 className="font-bold text-slate-800">น้ำจิ้ม ซุป และอื่น ๆ</h3>
+                  <h3 className="font-bold text-slate-800">น้ำจิ้ม เครื่องดื่ม และอื่น ๆ</h3>
                   <p className="text-xs text-slate-500 mb-3">ยังไม่มีสูตรต่อชุด จึงประมาณจากอัตราที่สาขาเคยเตรียมจริงต่อจำนวนชุดที่ขาย</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6">
                     {extras.map(e => (
@@ -486,12 +501,15 @@ export default function QcRdChickenPlan() {
                   <th className={`${th} text-left`} rowSpan={2}>วันที่</th>
                   <th className={`${th} text-right`} rowSpan={2}>ชุดที่ขาย</th>
                   <th className={`${th} text-right`} rowSpan={2}>ยอดขาย</th>
-                  {INGREDIENTS.map(i => <th key={i.key} colSpan={2} className={`${th} text-center border-l border-slate-200`}>{i.label} ({i.key === 'rice' ? 'หม้อ' : 'กก.ดิบ'})</th>)}
+                  {INGREDIENTS.map(i => <th key={i.key} colSpan={2} className={`${th} text-center border-l border-slate-200`}>{i.label} ({rawUnit(i)})</th>)}
+                  <th colSpan={EXTRA_COLS.length} className={`${th} text-left border-l border-slate-200`}>เตรียมจริง (ยังไม่มีสูตรต่อชุด)</th>
                 </tr>
                 <tr>{INGREDIENTS.flatMap(i => [
                   <th key={`${i.key}n`} className={`${th} text-right border-l border-slate-200`}>สูตร</th>,
                   <th key={`${i.key}p`} className={`${th} text-right`}>จริง</th>,
-                ])}</tr>
+                ])}
+                  {EXTRA_COLS.map((c, k) => <th key={c.key} className={`${th} text-right ${k ? '' : 'border-l border-slate-200'}`}>{c.label}<span className="block font-normal text-slate-500">{c.unit}</span></th>)}
+                </tr>
               </thead>
               <tbody>
                 {shownAvg && (
@@ -503,10 +521,11 @@ export default function QcRdChickenPlan() {
                       <td key={`${i.key}n`} className={`${num} border-l border-slate-100`}>{f1dash(shownAvg.need[i.key])}</td>,
                       <td key={`${i.key}p`} className={num}>{f1dash(shownAvg.prep[i.key])}</td>,
                     ])}
+                    {EXTRA_COLS.map((c, k) => <td key={c.key} className={`${num} ${k ? '' : 'border-l border-slate-100'}`}>{f1dash(shownAvg.ext[c.key])}</td>)}
                   </tr>
                 )}
                 {!shown.length && (
-                  <tr><td className={`${td} text-center text-slate-500`} colSpan={4 + INGREDIENTS.length * 2}>ไม่มีข้อมูลของวันที่เลือกในช่วงนี้ ลองเพิ่มจำนวนสัปดาห์</td></tr>
+                  <tr><td className={`${td} text-center text-slate-500`} colSpan={4 + INGREDIENTS.length * 2 + EXTRA_COLS.length}>ไม่มีข้อมูลของวันที่เลือกในช่วงนี้ ลองเพิ่มจำนวนสัปดาห์</td></tr>
                 )}
                 {shown.map(d => {
                   const off = excluded.includes(d.date);
@@ -520,6 +539,7 @@ export default function QcRdChickenPlan() {
                         <td key={`${i.key}n`} className={`${num} border-l border-slate-100`}>{f1dash(d.need[i.key])}</td>,
                         <td key={`${i.key}p`} className={num}>{f1dash(d.prep[i.key])}</td>,
                       ])}
+                      {EXTRA_COLS.map((c, k) => <td key={c.key} className={`${num} ${k ? '' : 'border-l border-slate-100'}`}>{f1dash(d.ext[c.key])}</td>)}
                     </tr>
                   );
                 })}
@@ -550,6 +570,9 @@ export default function QcRdChickenPlan() {
               ['ไก่ต้ม 1 สูตร', 'กก.ดิบ', settings.boiledBatchKg, v => ({ boiledBatchKg: v })],
               ['ข้าว 1 หม้อ ใช้ข้าวสาร', 'กก.', settings.riceDryKg, v => ({ riceDryKg: v })],
               ['ข้าว 1 หม้อ ตักเสิร์ฟได้', 'กก.', settings.riceCookedKg, v => ({ riceCookedKg: v })],
+              ['ซุปฟัก 1 ถ้วย น้ำซุป', 'มล.', settings.soupBrothMl, v => ({ soupBrothMl: v })],
+              ['ซุปฟัก 1 ถ้วย ตัวฟัก', 'กรัม', settings.soupMelonG, v => ({ soupMelonG: v })],
+              ['ซุปฟัก 1 หม้อ ตักเสิร์ฟได้', 'ลิตร', settings.soupPotL, v => ({ soupPotL: v })],
             ].map(([label, unit, value, patch]) => (
               <label key={label} className="text-xs font-bold text-slate-500">
                 <span className="block mb-1">{label} ({unit})</span>
@@ -560,8 +583,8 @@ export default function QcRdChickenPlan() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr>
-                <th className={`${th} text-left`}>เมนู (กรัมสุกต่อเสิร์ฟ)</th>
-                {INGREDIENTS.map(i => <th key={i.key} className={`${th} text-right`}>{i.label}</th>)}
+                <th className={`${th} text-left`}>เมนู (ปริมาณสุกต่อเสิร์ฟ)</th>
+                {INGREDIENTS.map(i => <th key={i.key} className={`${th} text-right`}>{i.label} ({i.key === 'soup' ? 'ถ้วย' : 'กรัม'})</th>)}
               </tr></thead>
               <tbody>
                 {settings.menus.map(m => (
@@ -569,7 +592,7 @@ export default function QcRdChickenPlan() {
                     <td className={`${td} text-slate-800`}>{m.label}</td>
                     {INGREDIENTS.map(i => (
                       <td key={i.key} className={num}>
-                        <input type="number" min="0" value={m[i.key]} aria-label={`${m.label} ใช้${i.label} กรัม`}
+                        <input type="number" min="0" value={m[i.key]} aria-label={`${m.label} ใช้${i.label} ${i.key === 'soup' ? 'ถ้วย' : 'กรัม'}`}
                           onChange={e => saveSettings({ ...settings, menus: settings.menus.map(x => (x.key === m.key ? { ...x, [i.key]: e.target.value } : x)) })}
                           className={`${input} w-20 text-right`} />
                       </td>
