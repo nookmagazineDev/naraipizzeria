@@ -31,6 +31,7 @@ const MODES = [
   { key: 'baht', label: 'ตั้งเป้ายอดขาย' },
   { key: 'sets', label: 'ใส่จำนวนชุดเอง' },
 ];
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];   // จันทร์ → อาทิตย์
 const BASIS_NOTE = {
   weekday: 'ไม่มีข้อมูลของวันเดียวกัน ใช้ค่าเฉลี่ยวันจันทร์–ศุกร์แทน',
   weekend: 'ไม่มีข้อมูลของวันเดียวกัน ใช้ค่าเฉลี่ยเสาร์–อาทิตย์แทน',
@@ -91,6 +92,7 @@ export default function QcRdChickenPlan() {
   const [target, setTarget] = useState('');
   const [carry, setCarry] = useState({});
   const [hover, setHover] = useState(null);
+  const [wdSel, setWdSel] = useState([]);    // วันในสัปดาห์ที่เลือกดูในแท็บย้อนหลัง ([] = ทุกวัน)
 
   useEffect(() => { setSettings(mergeSettings(read(SETTINGS_KEY, null))); }, []);
   useEffect(() => { if (!outlet && branches.length) setOutlet(String(branches[0].outletId)); }, [branches, outlet]);
@@ -150,6 +152,26 @@ export default function QcRdChickenPlan() {
       .map(d => ({ ...d, need: needOf(d.menu, settings).raw })),
     [days, settings]
   );
+
+  // แท็บย้อนหลัง: แถวที่แสดง + ค่าเฉลี่ยของแถวที่ติ๊กไว้
+  // "จริง" เฉลี่ยเฉพาะวันที่มีบันทึก — วันที่ไม่ได้คีย์ไม่ใช่เตรียมศูนย์
+  const shown = useMemo(
+    () => (wdSel.length ? history.filter(d => wdSel.includes(weekdayOf(d.date))) : history),
+    [history, wdSel]
+  );
+  const shownAvg = useMemo(() => {
+    const list = shown.filter(d => !excluded.includes(d.date));
+    if (!list.length) return null;
+    const avg = a => (a.length ? a.reduce((t, x) => t + x, 0) / a.length : 0);
+    return {
+      n: list.length,
+      sets: avg(list.map(d => d.sets)),
+      revenue: avg(list.map(d => d.revenue)),
+      need: Object.fromEntries(INGREDIENTS.map(i => [i.key, avg(list.map(d => d.need[i.key]))])),
+      prep: Object.fromEntries(INGREDIENTS.map(i => [i.key, avg(list.map(d => d.prep[i.key]).filter(v => v > 0))])),
+    };
+  }, [shown, excluded]);
+  const toggleWeekday = w => setWdSel(sel => (sel.includes(w) ? sel.filter(x => x !== w) : [...sel, w]));
 
   const wd = planDate ? weekdayOf(planDate) : 0;
   const sameDays = history.filter(d => weekdayOf(d.date) === wd && d.date < planDate);
@@ -444,6 +466,18 @@ export default function QcRdChickenPlan() {
         <div className={card}>
           <h3 className="font-bold text-slate-800">ขายไปเท่านี้ ควรใช้เท่าไหร่ และเตรียมจริงเท่าไหร่</h3>
           <p className="text-xs text-slate-500 mb-3">สูตร = ยอดขายจริงของวันนั้น × กรัมต่อเสิร์ฟ ÷ yield (ไม่รวมเผื่อขาด) · จริง = ที่สาขาเตรียมตามที่บันทึกใน HumLai · ติ๊กออกเพื่อไม่ให้วันนั้นถูกนำไปเฉลี่ย</p>
+          <div className="flex flex-wrap items-center gap-1.5 mb-3">
+            <span className="text-sm text-slate-500 mr-1">ดูเฉพาะวัน (เลือกได้หลายวัน)</span>
+            {[null, ...WEEK_ORDER].map(w => {
+              const on = w === null ? !wdSel.length : wdSel.includes(w);
+              return (
+                <button key={w ?? 'all'} onClick={() => (w === null ? setWdSel([]) : toggleWeekday(w))} aria-pressed={on}
+                  className={`px-3 py-1.5 rounded-lg border text-sm ${on ? 'border-amber-500 bg-amber-500 text-white font-bold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+                  {w === null ? 'ทุกวัน' : WEEKDAYS[w]}
+                </button>
+              );
+            })}
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -460,7 +494,21 @@ export default function QcRdChickenPlan() {
                 ])}</tr>
               </thead>
               <tbody>
-                {history.map(d => {
+                {shownAvg && (
+                  <tr className="bg-amber-50 font-bold text-slate-900">
+                    <td className={td} colSpan={2}>เฉลี่ยวันที่ติ๊กไว้ ({shownAvg.n} วัน)</td>
+                    <td className={num}>{f0(shownAvg.sets)}</td>
+                    <td className={num}>{f0(shownAvg.revenue)}</td>
+                    {INGREDIENTS.flatMap(i => [
+                      <td key={`${i.key}n`} className={`${num} border-l border-slate-100`}>{f1dash(shownAvg.need[i.key])}</td>,
+                      <td key={`${i.key}p`} className={num}>{f1dash(shownAvg.prep[i.key])}</td>,
+                    ])}
+                  </tr>
+                )}
+                {!shown.length && (
+                  <tr><td className={`${td} text-center text-slate-500`} colSpan={4 + INGREDIENTS.length * 2}>ไม่มีข้อมูลของวันที่เลือกในช่วงนี้ ลองเพิ่มจำนวนสัปดาห์</td></tr>
+                )}
+                {shown.map(d => {
                   const off = excluded.includes(d.date);
                   return (
                     <tr key={d.date} className={off ? 'text-slate-400' : 'text-slate-800'}>
