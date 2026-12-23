@@ -214,8 +214,8 @@ export default function QcRdChickenPlan() {
       ['วัตถุดิบ', 'ใช้ตามสูตร (ดิบ)', 'รวมเผื่อขาด', 'เหลือยกมา', 'ต้องเตรียม', 'หน่วย', ...plan.rounds.map(r => `${r.label} (${r.ready})`)],
       ...plan.items.map(it => [it.label, n(it.raw), n(it.need), n(it.carry), n(it.batches), it.batchUnit, ...plan.rounds.map(r => n(r.cook[it.key]))]),
       [],
-      ['น้ำจิ้มและเครื่องเคียง (ทำครั้งเดียวทั้งวัน)', 'ใช้ตามสูตร', 'รวมเผื่อขาด', 'เหลือยกมา', 'ต้องเตรียม', 'หน่วย'],
-      ...plan.sauces.map(it => [it.label, n(it.raw), n(it.need), n(it.carry), n(it.batches), it.unit]),
+      ['น้ำจิ้มและเครื่องเคียง', 'ใช้ตามสูตร', 'รวมเผื่อขาด', 'เหลือยกมา', 'ต้องเตรียม', 'หน่วย', ...plan.rounds.map(r => `${r.label} (${r.ready})`)],
+      ...plan.sauces.map(it => [it.label, n(it.raw), n(it.need), n(it.carry), n(it.batches), it.unit, ...plan.rounds.map(r => n(r.cook[it.key]))]),
       [],
       ['เมนู', 'คาดว่าขาย'],
       ...settings.menus.map(m => [m.label, n(plan.menu[m.key], 1)]),
@@ -366,29 +366,31 @@ export default function QcRdChickenPlan() {
               <div className={card}>
                 <h3 className="font-bold text-slate-800">ต้องเตรียมรอบไหน เท่าไหร่</h3>
                 <p className="text-xs text-slate-500 mb-3">รวมเผื่อขาด {f1(settings.buffer)}% แล้ว · ปัดขึ้นทีละครึ่ง โดยหักของที่ปัดเกินจากรอบก่อน</p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead><tr>
-                      <th className={`${th} text-left`}>รอบ</th>
-                      <th className={`${th} text-right`}>คาดว่าขาย</th>
-                      {plan.items.map(it => <th key={it.key} className={`${th} text-right`}>{it.label} ({it.batchUnit})</th>)}
-                    </tr></thead>
-                    <tbody>
-                      {plan.rounds.map(r => (
-                        <tr key={r.key}>
-                          <td className={td}><b className="block text-slate-800">{r.label}</b><span className="block text-xs text-slate-500">{r.ready}</span><span className="block text-xs text-slate-500">{r.cover}</span></td>
-                          <td className={num}>{f0(r.sets)} ชุด</td>
-                          {plan.items.map(it => <td key={it.key} className={`${num} font-bold text-slate-900`}>{f1dash(r.cook[it.key])}</td>)}
+                {[['วัตถุดิบหลัก', plan.items], ['น้ำจิ้มและเครื่องเคียง', plan.sauces]].map(([title, list]) => (
+                  <div key={title} className="overflow-x-auto mb-4 last:mb-0">
+                    <table className="w-full text-sm">
+                      <thead><tr>
+                        <th className={`${th} text-left`}>{title}</th>
+                        <th className={`${th} text-right`}>คาดว่าขาย</th>
+                        {list.map(it => <th key={it.key} className={`${th} text-right`}>{it.label} ({it.batchUnit || it.unit})</th>)}
+                      </tr></thead>
+                      <tbody>
+                        {plan.rounds.map(r => (
+                          <tr key={r.key}>
+                            <td className={td}><b className="block text-slate-800">{r.label}</b><span className="block text-xs text-slate-500">{r.ready}</span><span className="block text-xs text-slate-500">{r.cover}</span></td>
+                            <td className={num}>{f0(r.sets)} ชุด</td>
+                            {list.map(it => <td key={it.key} className={`${num} font-bold text-slate-900`}>{f1dash(r.cook[it.key])}</td>)}
+                          </tr>
+                        ))}
+                        <tr className="bg-amber-50">
+                          <td className={`${td} font-bold`}>รวมทั้งวัน</td>
+                          <td className={`${num} font-bold`}>{f0(plan.sets)} ชุด</td>
+                          {list.map(it => <td key={it.key} className={`${num} font-bold`}>{f1dash(it.batches)}</td>)}
                         </tr>
-                      ))}
-                      <tr className="bg-amber-50">
-                        <td className={`${td} font-bold`}>รวมทั้งวัน</td>
-                        <td className={`${num} font-bold`}>{f0(plan.sets)} ชุด</td>
-                        {plan.items.map(it => <td key={it.key} className={`${num} font-bold`}>{f1dash(it.batches)}</td>)}
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
               </div>
 
               <div className={card}>
@@ -430,7 +432,7 @@ export default function QcRdChickenPlan() {
 
               <div className={card}>
                 <h3 className="font-bold text-slate-800">ที่มาของน้ำจิ้มและเครื่องเคียง และของเหลือยกมา</h3>
-                <p className="text-xs text-slate-500 mb-3">ทำครั้งเดียวใช้ทั้งวัน · รวมเผื่อขาด {f1(settings.buffer)}% แล้ว · ใส่ของที่เหลือจากเมื่อวานเพื่อหักออก</p>
+                <p className="text-xs text-slate-500 mb-3">รวมเผื่อขาด {f1(settings.buffer)}% แล้ว · ใส่ของที่เหลือจากเมื่อวาน ระบบหักออกจากรอบแรกให้เอง</p>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead><tr>
