@@ -28,7 +28,19 @@ function similarity(a, b) {
   return x.includes(y) || y.includes(x) ? Math.max(dice, 0.6) : dice;
 }
 
-export default function HumlaiMenuMap({ menus = [], onClose }) {
+// สถานะต้นทุนของรหัส QC/RD ที่ผูก — ไว้ไล่ดูว่าเมนูไหนยังไม่ได้ทำต้นทุน
+//   none = ยังไม่ผูก · missing = รหัสไม่มีในทะเบียนเมนู · norecipe = ยังไม่มีสูตร · zero = มีสูตรแต่ต้นทุน 0
+//   odd = ต้นทุนเกินราคาขาย หรือต่ำกว่า 6% ของราคา (สูตร/ตัวแปลงหน่วยน่าจะผิด) · ok = ใช้ได้
+const NO_COST = new Set(['none', 'missing', 'norecipe', 'zero']);
+const COST_BADGE = {
+  none: ['ยังไม่ผูก', 'bg-slate-100 text-slate-500'],
+  missing: ['รหัสไม่มีในเมนู', 'bg-rose-50 text-rose-600'],
+  norecipe: ['ยังไม่มีสูตร', 'bg-rose-50 text-rose-600'],
+  zero: ['ต้นทุน 0', 'bg-rose-50 text-rose-600'],
+};
+const money2 = n => (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export default function HumlaiMenuMap({ menus = [], bom = {}, onClose }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -87,14 +99,35 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
 
   const effective = r => (r.hlMenuId in staged ? staged[r.hlMenuId] : (r.menuCode || ''));
 
+  /** ต้นทุนของรหัส QC/RD (ไม่ขึ้นกับเมนู HumLai) — { kind, cost, lines } */
+  const codeCost = code => {
+    if (!code) return { kind: 'none' };
+    const m = menuByCode[code];
+    if (!m) return { kind: 'missing' };
+    const b = bom[code];
+    const lines = b ? (b.count ?? (b.items || []).length) : 0;
+    if (!lines) return { kind: 'norecipe' };
+    const cost = Number(m.cost);
+    if (!(cost > 0)) return { kind: 'zero', lines };
+    return { kind: 'ok', cost, lines };
+  };
+  /** ต้นทุนของแถวเมนู HumLai = ต้นทุนของรหัสที่ผูก + % เทียบราคาขายของ HumLai */
+  const rowCost = r => {
+    const c = codeCost(effective(r));
+    if (c.kind !== 'ok') return c;
+    const pct = r.price > 0 ? (c.cost / r.price) * 100 : null;
+    return { ...c, pct, kind: pct !== null && (pct > 100 || pct < 6) ? 'odd' : 'ok' };
+  };
+
   const counts = useMemo(() => {
-    let mapped = 0, unmapped = 0, unmappedAmt = 0;
+    let mapped = 0, unmapped = 0, unmappedAmt = 0, noCost = 0, noCostAmt = 0;
     rows.forEach(r => {
       if (effective(r)) mapped++;
       else { unmapped++; unmappedAmt += r.soldAmt || 0; }
+      if (NO_COST.has(rowCost(r).kind)) { noCost++; noCostAmt += r.soldAmt || 0; }
     });
-    return { mapped, unmapped, unmappedAmt };
-  }, [rows, staged]);
+    return { mapped, unmapped, unmappedAmt, noCost, noCostAmt };
+  }, [rows, staged, menuByCode, bom]);
 
   const shown = useMemo(() => {
     const k = q.trim().toLowerCase();
@@ -103,12 +136,13 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
         const code = effective(r);
         if (view === 'unmapped' && code && !(r.hlMenuId in staged)) return false;
         if (view === 'mapped' && !code) return false;
+        if (view === 'nocost' && !NO_COST.has(rowCost(r).kind) && !(r.hlMenuId in staged)) return false;
         if (!k) return true;
         return [r.name, r.nameEn, r.hlMenuId, r.category, code, menuByCode[code]?.name]
           .some(v => String(v || '').toLowerCase().includes(k));
       })
       .sort((a, b) => (b.soldAmt || 0) - (a.soldAmt || 0) || (b.active - a.active));
-  }, [rows, view, q, staged, menuByCode]);
+  }, [rows, view, q, staged, menuByCode, bom]);
 
   const pickResults = useMemo(() => {
     const k = pickQ.trim().toLowerCase();
@@ -164,13 +198,37 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
     setSaving(false);
   };
 
-  const MenuTag = ({ code, strike }) => {
+  const CostHint = ({ code }) => {
+    const c = codeCost(code);
+    return c.kind === 'ok'
+      ? <span className="text-[10px] text-emerald-700">ทุน ฿{money2(c.cost)}</span>
+      : <span className="text-[10px] text-rose-500">{COST_BADGE[c.kind][0]}</span>;
+  };
+  const CostCell = ({ c }) => {
+    if (COST_BADGE[c.kind]) {
+      const [label, cls] = COST_BADGE[c.kind];
+      return <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${cls}`}>{label}</span>;
+    }
+    return (
+      <div title={`สูตร ${c.lines} แถว`}>
+        <div className={`font-semibold ${c.kind === 'odd' ? 'text-amber-600' : 'text-slate-800'}`}>฿{money2(c.cost)}</div>
+        {c.pct !== null && (
+          <div className={`text-[11px] ${c.kind === 'odd' ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}>
+            {c.pct.toFixed(0)}% ของราคา{c.kind === 'odd' ? (c.pct > 100 ? ' · เกินราคา' : ' · ต่ำผิดปกติ') : ''}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const MenuTag = ({ code, strike, withCost }) => {
     const m = menuByCode[code];
     return (
       <span className={`inline-flex items-center gap-1.5 ${strike ? 'line-through text-slate-400' : ''}`}>
         <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">{code}</span>
         <span className="text-slate-700">{m?.name || <span className="text-rose-500">ไม่พบในเมนู QC/RD</span>}</span>
         {m?.groupName && <span className="text-[10px] text-indigo-600 bg-indigo-50 rounded-full px-1.5">{m.groupName}</span>}
+        {withCost && <CostHint code={code} />}
       </span>
     );
   };
@@ -190,7 +248,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
         </div>
 
         <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
-          {[['unmapped', `ยังไม่ผูก (${counts.unmapped})`], ['mapped', `ผูกแล้ว (${counts.mapped})`], ['all', `ทั้งหมด (${rows.length})`]].map(([k, label]) => (
+          {[['unmapped', `ยังไม่ผูก (${counts.unmapped})`], ['nocost', `ยังไม่มีต้นทุน (${counts.noCost})`], ['mapped', `ผูกแล้ว (${counts.mapped})`], ['all', `ทั้งหมด (${rows.length})`]].map(([k, label]) => (
             <button key={k} onClick={() => setView(k)}
               className={`text-xs font-semibold px-3 py-1.5 rounded-lg border ${view === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
               {label}
@@ -204,6 +262,12 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
           {counts.unmappedAmt > 0 && (
             <span className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
               ยอดขาย 30 วันของเมนูที่ยังไม่ผูก ฿{baht(counts.unmappedAmt)}
+            </span>
+          )}
+          {counts.noCostAmt > counts.unmappedAmt && (
+            <span className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1"
+              title="รวมเมนูที่ผูกแล้วแต่รหัสปลายทางยังไม่มีสูตร/ต้นทุน 0">
+              ยอดขาย 30 วันที่ยังไม่มีต้นทุน ฿{baht(counts.noCostAmt)}
             </span>
           )}
           <div className="flex-1" />
@@ -251,6 +315,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
                   <th className="py-2 pr-3 font-semibold text-right">ราคา</th>
                   <th className="py-2 pr-3 font-semibold text-right whitespace-nowrap">ขาย 30 วัน</th>
                   <th className="py-2 pr-3 font-semibold">ผูกกับเมนู QC/RD</th>
+                  <th className="py-2 pr-3 font-semibold text-right whitespace-nowrap">ต้นทุน/หน่วย</th>
                   <th className="py-2 font-semibold w-24"></th>
                 </tr>
               </thead>
@@ -286,7 +351,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
                                     <button key={s.code} onClick={() => stage(r.hlMenuId, s.code)}
                                       title={s.exact ? 'ชื่อตรงกันพอดี' : 'ชื่อคล้ายกัน'}
                                       className={`text-[11px] px-2 py-0.5 rounded-full border ${s.exact ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'} hover:border-indigo-300 hover:text-indigo-700`}>
-                                      {s.code} {menuByCode[s.code]?.name || ''}
+                                      {s.code} {menuByCode[s.code]?.name || ''} <CostHint code={s.code} />
                                     </button>
                                   ))}
                                 </div>
@@ -294,6 +359,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
                             </div>
                           )}
                         </td>
+                        <td className="py-2 pr-3 text-right whitespace-nowrap"><CostCell c={rowCost(r)} /></td>
                         <td className="py-2 text-right whitespace-nowrap">
                           <button onClick={() => { setPicking(picking === r.hlMenuId ? null : r.hlMenuId); setPickQ(''); }}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50" title="ค้นหาเมนู QC/RD">
@@ -309,7 +375,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
                       </tr>
                       {picking === r.hlMenuId && (
                         <tr className="bg-indigo-50/40">
-                          <td colSpan={6} className="px-3 py-2">
+                          <td colSpan={7} className="px-3 py-2">
                             <input autoFocus value={pickQ} onChange={e => setPickQ(e.target.value)}
                               placeholder="พิมพ์รหัสหรือชื่อเมนู QC/RD (ว่าง = แสดงชื่อที่คล้ายที่สุด)"
                               className="w-full px-3 py-1.5 text-xs border border-indigo-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-200" />
@@ -317,7 +383,7 @@ export default function HumlaiMenuMap({ menus = [], onClose }) {
                               {pickResults.map(m => (
                                 <button key={m.code} onClick={() => stage(r.hlMenuId, String(m.code))}
                                   className="text-left text-xs px-2 py-1.5 rounded-lg bg-white border border-slate-100 hover:border-indigo-300">
-                                  <MenuTag code={String(m.code)} />
+                                  <MenuTag code={String(m.code)} withCost />
                                 </button>
                               ))}
                               {!pickResults.length && <div className="text-xs text-slate-400 px-2 py-1.5">ไม่พบเมนู</div>}

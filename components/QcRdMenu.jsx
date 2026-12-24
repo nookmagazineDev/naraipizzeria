@@ -1385,7 +1385,7 @@ export default function QcRdMenu() {
           }} />
       )}
 
-      {hlMapModal && <HumlaiMenuMap menus={menus} onClose={() => setHlMapModal(false)} />}
+      {hlMapModal && <HumlaiMenuMap menus={menus} bom={bom} onClose={() => setHlMapModal(false)} />}
       {srcModal && (
         <MenuSourcePicker
           existing={existingCodes}
