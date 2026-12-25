@@ -397,15 +397,10 @@ export default function PlanList() {
   }, [latestOnly, rows, extraRows, countThis]);
   const baseRows = useMemo(
     () => scopeRows.filter(r => countThis(r) && !superseded.has(lineKey(r))), [scopeRows, countThis, superseded]);
-  // แถวที่ตัดออกเพราะซ้ำ (เฉพาะที่อยู่ในช่วง/หมวด/สาขาที่ดูอยู่) + ยอดต่อรายการ ไว้โชว์ว่าตัดอะไรไป
+  // แถวที่ตัดออกเพราะซ้ำ (เฉพาะที่อยู่ในช่วง/หมวด/สาขาที่ดูอยู่) — ไว้บอกจำนวนบรรทัดที่ตัด
   const supersededRows = useMemo(
     () => scopeRows.filter(r => superseded.has(lineKey(r)) && (!branchFilter || r.branch === branchFilter)),
     [scopeRows, superseded, branchFilter]);
-  const supersededByItem = useMemo(() => {
-    const g = {};
-    supersededRows.forEach(r => { g[r.itemCode] = (g[r.itemCode] || 0) + r.qty; });
-    return g;
-  }, [supersededRows]);
 
   // แถวของใบที่ยกเลิกในช่วง/หมวด/สาขาที่กำลังดู — แสดงเสมอแม้เปิดนับรวม จะได้รู้ว่าใบไหนยกเลิก
   const cancelledRows = useMemo(
@@ -543,9 +538,10 @@ export default function PlanList() {
   // รายการ+วันที่ส่ง ที่อยู่ในหลายใบ — ไว้ติดป้ายเตือนบนชิปวันที่ส่งในตารางหลัก
   const dupItemDates = useMemo(() => {
     const set = new Set();
+    if (latestOnly) return set;   // ใช้ใบล่าสุดแล้ว ยอดไม่ได้เกิน ไม่ต้องเตือนในตาราง
     dupAlerts.forEach(a => a.dupItems.forEach(it => set.add(`${it.itemCode}|${a.date}`)));
     return set;
-  }, [dupAlerts]);
+  }, [dupAlerts, latestOnly]);
   const [dupOpen, setDupOpen] = useState(false);
   const DUP_PREVIEW = 3;
 
@@ -641,13 +637,14 @@ export default function PlanList() {
     for (let c = 0; c < 7; c++) { const cell = ws3[XLSX.utils.encode_cell({ r: 0, c })]; if (cell) cell.s = HEAD_STYLE; }
     XLSX.utils.book_append_sheet(wb, ws3, 'ตามวันที่ส่ง');
 
-    // คีย์ซ้ำ — สาขาเดียวกัน วันที่ส่งเดียวกัน มีหลายใบ (มีเฉพาะตอนเจอ)
-    if (dupAlerts.length) {
-      const dAoa = [['วันที่ส่ง', 'วัน', 'สาขา', 'จำนวนใบ', 'เลขที่ใบสั่ง (วันเวลาคีย์)', latestOnly ? 'รายการที่อยู่ในหลายใบ (ไฟล์นี้ใช้ยอดใบล่าสุด)' : 'รายการที่อยู่ในหลายใบ (ไฟล์นี้รวมทุกใบ)']];
+    // คีย์ซ้ำ — สาขาเดียวกัน วันที่ส่งเดียวกัน มีหลายใบ (มีเฉพาะตอนเจอ และตอนรวมทุกใบเท่านั้น
+    // ใช้ใบล่าสุด = ไฟล์มีแต่ใบที่นับจริง ไม่ต้องมีชีทนี้)
+    if (dupAlerts.length && !latestOnly) {
+      const dAoa = [['วันที่ส่ง', 'วัน', 'สาขา', 'จำนวนใบ', 'เลขที่ใบสั่ง (วันเวลาคีย์)', 'รายการที่อยู่ในหลายใบ (ไฟล์นี้รวมทุกใบ)']];
       dupAlerts.forEach(a => dAoa.push([
         a.date, dayParts(a.date).dow, a.branch, a.orders.length,
         a.orders.map(o => `${o.orderNo} (${`${o.orderDate} ${o.recordTime || ''}`.trim()}${o.outside ? ' · นอกช่วง' : ''}${o.cancelled ? ' · ยกเลิกแล้ว' : ''})`).join(', '),
-        a.dupItems.map(it => `${it.itemName || it.itemCode} ${it.parts.map(q => fmtNum(q.qty)).join(latestOnly ? ' → ' : '+')} ${latestOnly ? 'ใช้' : '='} ${fmtNum(it.total)} ${it.unit || ''}`.trim()).join(' · ') || '— (คนละรายการ)',
+        a.dupItems.map(it => `${it.itemName || it.itemCode} ${it.parts.map(q => fmtNum(q.qty)).join('+')} = ${fmtNum(it.total)} ${it.unit || ''}`.trim()).join(' · ') || '— (คนละรายการ)',
       ]));
       const ws4 = XLSX.utils.aoa_to_sheet(dAoa);
       ws4['!cols'] = [{ wch: 12 }, { wch: 5 }, { wch: 8 }, { wch: 9 }, { wch: 48 }, { wch: 70 }];
@@ -885,7 +882,8 @@ export default function PlanList() {
               className="inline-flex items-center gap-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-600 font-semibold text-xs px-3 py-2 rounded-xl transition-all">
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> โหลดใหม่
             </button>
-            <button onClick={exportExcel} disabled={loading || !filtered.length}
+            <button onClick={exportExcel} disabled={loading || !filtered.length || (latestOnly && dupCheck.state === 'loading')}
+              title={latestOnly && dupCheck.state === 'loading' ? 'กำลังตรวจใบซ้ำที่คีย์นอกช่วงวันที่ รอสักครู่' : undefined}
               className="inline-flex items-center gap-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs px-4 py-2 rounded-xl transition-all">
               <Download size={14} /> Export Excel
             </button>
@@ -1024,7 +1022,30 @@ export default function PlanList() {
         )}
 
         {/* แจ้งเตือนคีย์ซ้ำ: สาขาเดียวกัน วันที่ส่งเดียวกัน มีใบสั่งมากกว่า 1 ใบ (ไม่นับใบที่ยกเลิก) */}
-        {!loading && !error && (dupAlerts.length > 0 || dupResolved.length > 0) && (
+        {!loading && !error && latestOnly && dupAlerts.length > 0 && (
+          <div className="m-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+              <Info size={14} className="flex-shrink-0 text-slate-400" />
+              <span className="flex-1 min-w-[220px]">
+                {supersededRows.length > 0
+                  ? <>สินค้าที่สั่งซ้ำใช้ยอด<b>ใบล่าสุด</b>แล้ว (ไม่นับใบเก่า {fmtNum(supersededRows.length)} บรรทัด)</>
+                  : <>สินค้าที่สั่งซ้ำใช้ยอด<b>ใบล่าสุด</b></>}
+                {dupCheck.state === 'loading' && <span className="ml-1.5 inline-flex items-center gap-1 text-slate-400"><Loader2 size={11} className="animate-spin" /> กำลังตรวจใบที่คีย์นอกช่วง…</span>}
+                {dupCheck.state === 'error' && <span className="ml-1.5 text-amber-700">· ตรวจใบที่คีย์นอกช่วงไม่ได้ ({dupCheck.message}) — เทียบเฉพาะใบในช่วง</span>}
+              </span>
+              <button onClick={() => setDupOpen(o => !o)} className="font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1">
+                {dupOpen ? <><ChevronUp size={13} /> ซ่อนใบซ้ำ</> : <><ChevronDown size={13} /> ดูใบซ้ำ</>}
+              </button>
+              <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer select-none whitespace-nowrap"
+                title="ปิด = รวมจำนวนทุกใบ (ใช้ตอนที่สาขาตั้งใจสั่งเพิ่มจริง)">
+                <input type="checkbox" checked onChange={() => { setLatestOnly(false); setDupOpen(false); }} className="w-3.5 h-3.5 accent-cyan-600" />
+                ซ้ำกันใช้ใบล่าสุด
+              </label>
+            </div>
+            {dupOpen && <div className="border-t border-slate-200 divide-y divide-slate-100 bg-white rounded-b-xl">{dupAlerts.map(a => renderDupRow(a, false))}</div>}
+          </div>
+        )}
+        {!loading && !error && !latestOnly && (dupAlerts.length > 0 || dupResolved.length > 0) && (
           <div className="m-4 rounded-xl border border-rose-200 bg-rose-50/70 text-sm">
             <div className="flex items-start gap-2 p-3">
               <AlertTriangle size={18} className="flex-shrink-0 mt-0.5 text-rose-600" />
@@ -1038,9 +1059,7 @@ export default function PlanList() {
                   )}
                 </div>
                 <div className="text-xs font-semibold text-slate-700 mt-0.5">
-                  {latestOnly
-                    ? <>ยอดในตารางใช้<b>ใบล่าสุด</b>ของสินค้าที่ซ้ำแล้ว — ตัดใบเก่าออก {fmtNum(supersededRows.length)} บรรทัด (สินค้าที่มีเฉพาะในใบเก่ายังนับ)</>
-                    : <>ยอดในตารางตอนนี้<b>รวมทุกใบ</b> รวมใบที่ซ้ำด้วย</>}
+                  ยอดในตารางตอนนี้<b>รวมทุกใบ</b> รวมใบที่ซ้ำด้วย
                 </div>
                 <div className="text-xs text-rose-600/80 mt-0.5">
                   ปกติแต่ละสาขาควรมีใบเดียวต่อวันที่ส่ง ตรวจว่าตั้งใจสั่งเพิ่มหรือกดส่งซ้ำ (นับรวมใบวันที่ส่งเดียวกันที่คีย์นอกช่วงวันที่สั่งด้วย)
@@ -1049,8 +1068,8 @@ export default function PlanList() {
                 </div>
               </div>
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-rose-800 cursor-pointer select-none whitespace-nowrap bg-white border border-rose-200 rounded-lg px-2.5 py-1.5"
-                title="ปิด = รวมจำนวนทุกใบแบบเดิม (ใช้ตอนที่สาขาตั้งใจสั่งเพิ่มจริง)">
-                <input type="checkbox" checked={latestOnly} onChange={e => setLatestOnly(e.target.checked)} className="w-4 h-4 accent-rose-600" />
+                title="เปิด = สินค้าที่ซ้ำนับเฉพาะใบที่คีย์ล่าสุด">
+                <input type="checkbox" checked={false} onChange={() => { setLatestOnly(true); setDupOpen(false); }} className="w-4 h-4 accent-rose-600" />
                 ซ้ำกันใช้ใบล่าสุด
               </label>
             </div>
@@ -1105,12 +1124,6 @@ export default function PlanList() {
                           : `เดิม ${fmtNum(x.qty + cancelledByItem[x.itemCode].qty)} · ยกเลิก −${fmtNum(cancelledByItem[x.itemCode].qty)}`}
                       </span>
                     )}
-                    {supersededByItem[x.itemCode] > 0 && (
-                      <span className="block text-[10px] font-normal text-rose-600 whitespace-nowrap font-sans"
-                        title="ใบเก่าที่มีใบใหม่กว่าสั่งสินค้าเดียวกัน ส่งวันเดียวกัน">
-                        ตัดใบซ้ำ −{fmtNum(supersededByItem[x.itemCode])}
-                      </span>
-                    )}
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono text-cyan-700">{fmtMoney(x.total)}</td>
                   <td className="px-3 py-2.5 text-center">
@@ -1134,7 +1147,7 @@ export default function PlanList() {
                           );
                           return (
                             <span key={d.date}
-                              title={(dup ? `คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้${latestOnly ? ' (ใช้ยอดใบล่าสุด)' : ''} · ` : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')
+                              title={(dup ? 'คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้ · ' : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')
                                 + (d.cx ? (includeCancelled ? ` · รวมใบที่ยกเลิก ${fmtNum(d.cx)}` : ` · ตัดใบที่ยกเลิกออก ${fmtNum(d.cx)} (เดิม ${fmtNum(d.qty + d.cx)})`) : '')}
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono whitespace-nowrap border ${dup
                                 ? 'bg-rose-50 border-rose-300 text-rose-700 ring-1 ring-rose-200'
@@ -1287,12 +1300,7 @@ export default function PlanList() {
 
               {/* รายละเอียดทุกแถว พร้อมวันที่คีย์ข้อมูล */}
               <div>
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">ทุกใบที่สั่ง — สั่งวันไหน ส่งวันไหน ({detailRows.length} แถว)
-                  {(() => {
-                    const n = supersededRows.filter(r => r.itemCode === selectedItem).length;
-                    return n > 0 && <span className="ml-1.5 normal-case font-semibold text-rose-600">· ไม่รวมใบเก่าที่ซ้ำ {n} แถว</span>;
-                  })()}
-                </h4>
+                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">ทุกใบที่สั่ง — สั่งวันไหน ส่งวันไหน ({detailRows.length} แถว)</h4>
                 <div className="overflow-x-auto border border-slate-100 rounded-xl max-h-80 overflow-y-auto">
                   <table className="w-full text-xs">
                     <thead className="bg-slate-50 text-slate-500 sticky top-0">
