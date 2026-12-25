@@ -318,27 +318,29 @@ export default function PlanList() {
     const invalid = list.filter(x => x.bad).map(x => x.code);
     setSaving(true);
     setSaveMsg({ ok: true, text: '' });
-    const failed = [];
-    let added = 0;
-    for (const [i, it] of todo.entries()) {
+    // ส่งทั้งชุดในคำขอเดียว — ได้ครบทุกตัวหรือไม่ได้เลย และถ้าพลาดเห็นสาเหตุบรรทัดเดียว
+    let error = '';
+    if (todo.length) {
       try {
         const r = await fetch('/api/plan-items', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'saveItem', code: it.code, name: it.name, sortOrder: planItems.length + i + 1 }),
+          body: JSON.stringify({
+            action: 'saveItems',
+            items: todo.map((it, i) => ({ code: it.code, name: it.name, sortOrder: planItems.length + i + 1 })),
+          }),
         });
         const res = await r.json();
-        if (res.status === 'success') added++; else failed.push(`${it.code} (${res.message || 'บันทึกไม่สำเร็จ'})`);
-      } catch (err) { failed.push(`${it.code} (${err.message})`); }
+        if (res.status !== 'success') error = res.message || 'บันทึกไม่สำเร็จ';
+      } catch (err) { error = err.message; }
     }
     await loadPlanItems();
     setSaving(false);
-    const parts = [`เพิ่มเข้าหมวดแพลน ${added} รายการ`];
+    const parts = [error ? `เพิ่ม ${todo.length} รายการไม่สำเร็จ: ${error}` : `เพิ่มเข้าหมวดแพลน ${todo.length} รายการ`];
     if (skipped.length) parts.push(`มีอยู่แล้ว ${skipped.length} (${skipped.join(', ')})`);
     if (invalid.length) parts.push(`รหัสไม่ถูกต้อง ${invalid.length} (${invalid.join(', ')})`);
-    if (failed.length) parts.push(`ไม่สำเร็จ ${failed.length}: ${failed.join(' · ')}`);
-    setSaveMsg({ ok: !failed.length, text: parts.join(' · ') });
-    if (!failed.length) setBulkText('');
+    setSaveMsg({ ok: !error, text: parts.join(' · ') });
+    if (!error) setBulkText('');
   };
 
   // เช็คว่าอยู่ในหมวดแพลนไหม — สร้างใหม่ทุกครั้งที่ทะเบียนเปลี่ยน
