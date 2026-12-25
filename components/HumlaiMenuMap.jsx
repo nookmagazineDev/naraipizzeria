@@ -33,12 +33,22 @@ function similarity(a, b) {
 //   odd = ต้นทุนเกินราคาขาย หรือต่ำกว่า 6% ของราคา (สูตร/ตัวแปลงหน่วยน่าจะผิด) · ok = ใช้ได้
 const NO_COST = new Set(['none', 'missing', 'norecipe', 'zero']);
 const COST_BADGE = {
-  none: ['ยังไม่ผูก', 'bg-slate-100 text-slate-500'],
+  none: ['ยังไม่มีต้นทุน', 'bg-slate-100 text-slate-500'],
   missing: ['รหัสไม่มีในเมนู', 'bg-rose-50 text-rose-600'],
   norecipe: ['ยังไม่มีสูตร', 'bg-rose-50 text-rose-600'],
   zero: ['ต้นทุน 0', 'bg-rose-50 text-rose-600'],
 };
 const money2 = n => (Number(n) || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// สถานะการผูกของแถว — ขึ้นป้ายเสมอ จะได้แยกออกจากปุ่ม "แนะนำ" ที่เป็นแค่ชื่อใกล้เคียง
+const LINK_BADGE = {
+  linked: ['✓ ผูกแล้ว', 'bg-emerald-100 text-emerald-700'],
+  pending: ['รอบันทึก', 'bg-amber-100 text-amber-800'],
+  unlinked: ['ยังไม่ผูก', 'bg-slate-100 text-slate-500'],
+};
+const LinkBadge = ({ kind }) => (
+  <span className={`inline-block shrink-0 whitespace-nowrap text-[11px] font-semibold rounded-full px-2 py-0.5 ${LINK_BADGE[kind][1]}`}>{LINK_BADGE[kind][0]}</span>
+);
 
 export default function HumlaiMenuMap({ menus = [], bom = {}, onClose }) {
   const [data, setData] = useState(null);
@@ -339,23 +349,30 @@ export default function HumlaiMenuMap({ menus = [], bom = {}, onClose }) {
                         <td className="py-2 pr-3">
                           {code ? (
                             <div className="space-y-0.5">
-                              <MenuTag code={code} />
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <LinkBadge kind={changed ? 'pending' : 'linked'} />
+                                <MenuTag code={code} />
+                              </div>
                               {changed && r.menuCode && <div className="text-[11px]">เดิม <MenuTag code={r.menuCode} strike /></div>}
                             </div>
                           ) : (
                             <div className="space-y-1">
-                              {changed && r.menuCode && <div className="text-[11px] text-rose-600">จะเลิกผูก <MenuTag code={r.menuCode} strike /></div>}
-                              {sugg.length ? (
-                                <div className="flex flex-wrap gap-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <LinkBadge kind={changed && r.menuCode ? 'pending' : 'unlinked'} />
+                                {changed && r.menuCode && <span className="text-[11px] text-rose-600">จะเลิกผูก <MenuTag code={r.menuCode} strike /></span>}
+                              </div>
+                              {sugg.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[11px] text-slate-400">แนะนำ:</span>
                                   {sugg.map(s => (
                                     <button key={s.code} onClick={() => stage(r.hlMenuId, s.code)}
-                                      title={s.exact ? 'ชื่อตรงกันพอดี' : 'ชื่อคล้ายกัน'}
-                                      className={`text-[11px] px-2 py-0.5 rounded-full border ${s.exact ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'} hover:border-indigo-300 hover:text-indigo-700`}>
-                                      {s.code} {menuByCode[s.code]?.name || ''} <CostHint code={s.code} />
+                                      title={s.exact ? 'ชื่อตรงกันพอดี — กดเพื่อผูก' : 'แค่ชื่อคล้ายกัน อาจเป็นคนละเมนู ตรวจก่อนกดผูก'}
+                                      className={`text-[11px] px-2 py-0.5 rounded-full border border-dashed ${s.exact ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-300 bg-white text-slate-500'} hover:border-indigo-400 hover:text-indigo-700`}>
+                                      + {s.code} {menuByCode[s.code]?.name || ''} <CostHint code={s.code} />
                                     </button>
                                   ))}
                                 </div>
-                              ) : <span className="text-slate-300">ยังไม่ผูก</span>}
+                              )}
                             </div>
                           )}
                         </td>
