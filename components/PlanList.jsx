@@ -140,6 +140,7 @@ export default function PlanList() {
   const [manageOpen, setManageOpen] = useState(false);
   const [newCode, setNewCode] = useState('');
   const [newName, setNewName] = useState('');
+  const [bulkText, setBulkText] = useState('');   // วางหลายรายการทีเดียว (บรรทัดละรายการ)
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState({ ok: true, text: '' });
   // ช่วง "วันที่สั่ง" — ตัวนี้เป็นตัวกำหนดว่า API จะไปดึงใบสั่งช่วงไหนมา ไม่ใช่แค่กรองบนจอ
@@ -285,6 +286,59 @@ export default function PlanList() {
       `เพิ่มรหัส ${code} เข้าหมวดแพลนแล้ว`
     );
     setNewCode(''); setNewName('');
+  };
+
+  /**
+   * เพิ่มหลายรายการทีเดียว — วางรายการแบบที่ส่งกันในแชทได้เลย บรรทัดละรายการ เช่น
+   *   1.11000330 แผ่นเกี๊ยวทอด
+   *   11080005 สะโพกไก่ติดน่อง
+   * ตัดเลขลำดับหน้าบรรทัด (1. / 2) ) ออก · คำแรกที่เป็นตัวเลขคือรหัส ที่เหลือคือชื่อกำกับ
+   * รหัสที่มีอยู่แล้ว/ซ้ำในรายการ/ผิดรูปแบบ ข้ามไปแล้วบอกในข้อความสรุป
+   */
+  const parseBulk = (text) => {
+    const out = []; const seen = new Set();
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const line = raw.replace(/^\s*\d{1,3}\s*[.)]\s*/, '').trim();
+      const m = /^(\d+)\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const code = normItemCode(m[1]);
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      out.push({ code, name: m[2].trim(), bad: validateItemCode(m[1]) });
+    }
+    return out;
+  };
+  const bulkPreview = useMemo(() => parseBulk(bulkText), [bulkText]);
+  const addBulk = async () => {
+    const list = bulkPreview;
+    if (!list.length) { setSaveMsg({ ok: false, text: 'ไม่พบรหัสสินค้าในข้อความที่วาง' }); return; }
+    const have = new Set(planItems.map(i => normItemCode(i.code)));
+    const todo = list.filter(x => !x.bad && !have.has(x.code));
+    const skipped = list.filter(x => have.has(x.code)).map(x => x.code);
+    const invalid = list.filter(x => x.bad).map(x => x.code);
+    setSaving(true);
+    setSaveMsg({ ok: true, text: '' });
+    const failed = [];
+    let added = 0;
+    for (const [i, it] of todo.entries()) {
+      try {
+        const r = await fetch('/api/plan-items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'saveItem', code: it.code, name: it.name, sortOrder: planItems.length + i + 1 }),
+        });
+        const res = await r.json();
+        if (res.status === 'success') added++; else failed.push(`${it.code} (${res.message || 'บันทึกไม่สำเร็จ'})`);
+      } catch (err) { failed.push(`${it.code} (${err.message})`); }
+    }
+    await loadPlanItems();
+    setSaving(false);
+    const parts = [`เพิ่มเข้าหมวดแพลน ${added} รายการ`];
+    if (skipped.length) parts.push(`มีอยู่แล้ว ${skipped.length} (${skipped.join(', ')})`);
+    if (invalid.length) parts.push(`รหัสไม่ถูกต้อง ${invalid.length} (${invalid.join(', ')})`);
+    if (failed.length) parts.push(`ไม่สำเร็จ ${failed.length}: ${failed.join(' · ')}`);
+    setSaveMsg({ ok: !failed.length, text: parts.join(' · ') });
+    if (!failed.length) setBulkText('');
   };
 
   // เช็คว่าอยู่ในหมวดแพลนไหม — สร้างใหม่ทุกครั้งที่ทะเบียนเปลี่ยน
@@ -1286,6 +1340,37 @@ export default function PlanList() {
                   className="inline-flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-sm px-4 py-2 rounded-lg transition-colors">
                   {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />} เพิ่ม
                 </button>
+              </div>
+
+              {/* เพิ่มหลายรายการทีเดียว — วางรายการจากแชท/Excel ได้เลย */}
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
+                <label className="block text-[11px] font-semibold text-slate-500">
+                  เพิ่มหลายรายการ — วางรายการบรรทัดละรายการ (รหัส ตามด้วยชื่อ มีเลขลำดับนำหน้าก็ได้)
+                </label>
+                <textarea value={bulkText} onChange={e => setBulkText(e.target.value)} rows={4}
+                  placeholder={'1.11000330 แผ่นเกี๊ยวทอด\n2.11080005 สะโพกไก่ติดน่อง'}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500" />
+                {bulkPreview.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {bulkPreview.map(x => {
+                      const exists = planItems.some(i => normItemCode(i.code) === x.code);
+                      return (
+                        <span key={x.code} title={x.bad || (exists ? 'มีอยู่ในหมวดแพลนแล้ว' : 'จะเพิ่ม')}
+                          className={`text-[11px] px-2 py-0.5 rounded-full border font-mono ${x.bad ? 'border-rose-200 bg-rose-50 text-rose-600'
+                            : exists ? 'border-slate-200 bg-white text-slate-400 line-through' : 'border-cyan-200 bg-cyan-50 text-cyan-700'}`}>
+                          {x.code}{x.name ? <span className="font-sans"> {x.name}</span> : null}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button onClick={addBulk} disabled={saving || !planMeta.canWrite || !bulkPreview.length}
+                    className="inline-flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-sm px-4 py-2 rounded-lg transition-colors">
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                    เพิ่มทั้งหมด{bulkPreview.length ? ` (${bulkPreview.filter(x => !x.bad && !planItems.some(i => normItemCode(i.code) === x.code)).length})` : ''}
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto border border-slate-100 rounded-xl">
