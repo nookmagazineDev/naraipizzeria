@@ -10,7 +10,6 @@ const nextConfig = {
       '/api/qcrd-migrate': ['./docs/schema-qcrd.sql'],
       '/api/sheets-migrate': ['./docs/schema-sheets.sql'],
       '/api/branches': ['./docs/schema-hr-branch.sql'],
-      '/api/plan-items': ['./docs/schema-plan-item.sql'],
       '/api/users': ['./docs/schema-app-user.sql'],
     },
   },
