@@ -27,6 +27,7 @@
 //    GET  /sheets/uniform-branch?limit=    ยูนิฟอร์มของสาขา (dbo.UniformBranch) ครบทุกคอลัมน์ ใหม่ก่อน
 //    GET  /sheets/uniform-request?limit=   ใบขอเบิกยูนิฟอร์มของสาขา (dbo.stock_request เฉพาะไอเทมยูนิฟอร์ม)
 //    GET  /sheets/plan-cancelled           ใบเบิกที่สาขากดยกเลิก (dbo.store_cancelled_doc) หน้าแพลนสินค้าใช้ตัดออก
+//    GET  /sheets/plan-done                วันที่ส่งที่แพลนไปแล้ว (dbo.plan_done_date)
 //    GET  /sheets/plan-item                ทะเบียนไอเทมหมวดแพลน (dbo.plan_item)
 //    GET  /sheets/scan-edit?start=&end=    เวลาสแกนนิ้วที่แก้ด้วยมือ (แถวล่าสุดของแต่ละช่อง)
 //    GET  /sheets/scan-edit-history?date=&emp=   ประวัติการแก้ของคนหนึ่งในวันหนึ่ง
@@ -36,7 +37,7 @@
 //                                          deleteExpenseByMonth · saveEmployee · saveScanEdit ·
 //                                          saveBranch · deleteBranch · setUniformRequestStatus ·
 //                                          saveChickenPlanSettings · savePlanItems · deletePlanItem ·
-//                                          createPlanItemTable
+//                                          createPlanItemTable · savePlanDone · removePlanDone
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์
 //     แล้วตั้งค่าเดียวกันบน Vercel — ไม่ตั้ง = ปิดการเขียนไว้ (อ่านได้อย่างเดียว)
@@ -157,6 +158,17 @@ function getChickenPlan() {
       .catch(err => { chickenPlanPromise = null; throw err; });
   }
   return chickenPlanPromise;
+}
+
+// วันที่ส่งที่แพลนไปแล้ว (dbo.plan_done_date) — หน้า จัดซื้อ › แพลนสินค้า ดู lib/planDoneSql.mjs
+let planDonePromise = null;
+function getPlanDone() {
+  if (!planDonePromise) {
+    planDonePromise = import('../lib/planDoneSql.mjs')
+      .then(m => m.createPlanDone({ q }))
+      .catch(err => { planDonePromise = null; throw err; });
+  }
+  return planDonePromise;
 }
 
 // ทะเบียนไอเทมหมวดแพลน (dbo.plan_item) — หน้า จัดซื้อ › แพลนสินค้า ดู lib/planItemSql.mjs
@@ -296,6 +308,8 @@ function mountSheets(app) {
   // เวลาสแกนที่แก้ด้วยมือ — ช่วงวันที่เดียวกับที่หน้า "ดูสแกนหน้า" ดึงเวลาสแกนมา
   app.get('/sheets/plan-cancelled', (req, res) =>
     send(res, getPlanCancelled().then(c => c.readCancelledDocs()), 'plan-cancelled'));
+  app.get('/sheets/plan-done', (req, res) =>
+    send(res, getPlanDone().then(c => c.readPlanDone()), 'readPlanDone'));
   app.get('/sheets/plan-item', (req, res) =>
     send(res, getPlanItems().then(c => c.readPlanItems()), 'readPlanItems'));
   app.get('/sheets/scan-edit', (req, res) => send(res, getScanEdits().then(c => c.readScanEdits({
@@ -322,11 +336,11 @@ function mountSheets(app) {
     }
     const body = req.body || {};
     const action = str(body.action);
-    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems()])
-      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems]) => {
+    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems(), getPlanDone()])
+      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems, planDone]) => {
       const fn = core.actions[action] || scanEdits.actions[action]
         || branches.actions[action] || branchUsers.actions[action] || uniform.actions[action]
-        || chickenPlan.actions[action] || planItems.actions[action];
+        || chickenPlan.actions[action] || planItems.actions[action] || planDone.actions[action];
       if (!fn) throw Object.assign(new Error(`unknown action: ${action}`), { badRequest: true });
       return fn(body);
     }), action);

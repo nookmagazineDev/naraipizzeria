@@ -5,6 +5,8 @@ import { isIncludedBranch } from '../lib/excludedBranches';
 import { makePlanMatcher, normItemCode, validateItemCode, STATUS_INACTIVE } from '../lib/planItems';
 import { cancelKey } from '../lib/planCancelled';
 import { lineKey, supersededLines } from '../lib/planLatest.mjs';
+import { deliverOf, latestStamps, planAdditions } from '../lib/planDone.mjs';
+import PlanDoneBar from './PlanDoneBar';
 
 /*
  * จัดซื้อ — แพลนสินค้า: ใบสั่งของจริงของแต่ละสาขา ผ่าน /api/plan
@@ -65,13 +67,17 @@ const isISODateStr = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 // สถานะรับของ — มีเฉพาะข้อมูลสดจาก POS (ช่อง Ord_Rcv) ต้นทางสำเนาไม่มีให้
 const statusText = r => (r.received === true ? 'รับแล้ว' : r.received === false ? 'รอรับ' : '');
 
+/** หมายเหตุของแถวที่เป็นส่วนเพิ่มหลังแพลน */
+const planNote = r => (!r.plan ? ''
+  : r.plan.planned > 0 ? `เพิ่มจากที่แพลนไว้ ${fmtNum(r.plan.planned)} (ใบนี้ ${fmtNum(r.plan.ordered)})` : 'สั่งเพิ่มหลังแพลน (ไม่มีในรอบที่แพลน)');
+
 // ชื่อวันแบบสั้น ไว้ทำหัวคอลัมน์ปฏิทิน (0 = อาทิตย์ ตาม getUTCDay)
 const TH_DOW = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 
 /** รวมจำนวนตามวันที่ส่ง เรียงจากวันแรก -> [{ date:'YYYY-MM-DD', qty, pending }] */
 const deliverBreakdown = map => Object.entries(map)
   .sort(([a], [b]) => a.localeCompare(b))
-  .map(([date, v]) => ({ date, qty: v.qty, pending: v.pending }));
+  .map(([date, v]) => ({ date, qty: v.qty, pending: v.pending, added: Boolean(v.added) }));
 
 /** ข้อความวันที่ส่งสำหรับ Excel: "จ 30/11 = 70 · พ 02/12 = 70" */
 const deliverText = list => list.map(d => {
@@ -160,6 +166,20 @@ export default function PlanList() {
   const [includeCancelled, setIncludeCancelled] = useState(false);
   // สินค้าเดียวกัน สาขา+วันที่ส่งเดียวกัน อยู่หลายใบ: true = ใช้ยอดใบล่าสุด · false = รวมทุกใบ (ดู lib/planLatest.mjs)
   const [latestOnly, setLatestOnly] = useState(true);
+  // วันที่ส่งที่แพลนไปแล้ว (dbo.plan_done_date ผ่าน /api/plan-done) — ไม่แสดง/ไม่คำนวณ/ไม่ export ซ้ำ
+  const [planDone, setPlanDone] = useState({ state: 'loading', list: [], error: '' });
+  const [doneSaving, setDoneSaving] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  const planDoneCall = body => fetch('/api/plan-done', body && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then(async r => {
+    const res = await r.json().catch(() => ({ message: `เซิร์ฟเวอร์ตอบไม่ใช่ข้อมูล (HTTP ${r.status})` }));
+    if (res.status !== 'success') throw new Error([res.message || 'ทำรายการไม่สำเร็จ', res.hint].filter(Boolean).join('\n→ '));
+    setPlanDone({ state: 'done', list: res.data || [], error: '' });
+  });
+  const loadPlanDone = () => planDoneCall().catch(err =>
+    // อ่านไม่ได้ = ไม่รู้ว่าวันไหนแพลนแล้ว ยอดบนจอรวมทุกวัน ต้องบอกให้รู้ ไม่ปล่อยให้คิดว่าตัดแล้ว
+    setPlanDone(d => ({ ...d, state: 'error', error: `อ่านวันที่แพลนแล้วไม่ได้ — ${d.list.length ? 'ใช้รายการที่โหลดไว้ก่อนหน้า' : 'ยอดตอนนี้รวมทุกวัน'} (${err.message})` })));
   const [cxOpen, setCxOpen] = useState(false);
   const cxReqId = useRef(0);
   const loadCancelled = () => {
@@ -184,6 +204,7 @@ export default function PlanList() {
     const myId = ++reqId.current;
     setLoading(true);
     loadCancelled();
+    loadPlanDone();
     fetch(`/api/plan?from=${dateFrom}&to=${dateTo}`)
       .then(async r => {
         // เซิร์ฟเวอร์ล่มมักตอบเป็นหน้า HTML ไม่ใช่ JSON — กัน error ดิบ ๆ ที่ผู้ใช้อ่านไม่รู้เรื่อง
@@ -378,7 +399,8 @@ export default function PlanList() {
     [includeCancelled, isCancelledRow]);
 
   // คัดตามหมวด + ช่วงวันที่สั่ง (ยังรวมใบที่ยกเลิก) — ฐานของทั้ง baseRows และรายการใบที่ยกเลิก
-  const scopeRows = useMemo(() => rows.filter(r => {
+  // scopeAll ยังรวมวันที่แพลนแล้ว (ไว้ทำปุ่มเลือกวันที่) · scopeRows ตัดวันที่แพลนแล้วออก ใช้คำนวณทุกอย่างต่อจากนี้
+  const scopeAll = useMemo(() => rows.filter(r => {
     if (onlyPlan && !isPlan(r.itemCode)) return false;
     if (!dateFrom && !dateTo) return true;
     const iso = toISO(r.orderDate);
@@ -387,16 +409,77 @@ export default function PlanList() {
     if (dateTo && iso > dateTo) return false;
     return true;
   }), [rows, dateFrom, dateTo, onlyPlan, isPlan]);
+  const doneMap = useMemo(() => new Map(planDone.list.map(d => [d.date, d])), [planDone.list]);
 
-  // ชุดที่ใช้คำนวณจริง — ใช้ต่อทั้งสรุป/รายละเอียด/Excel จะได้เป็นชุดเดียวกันหมด
   // superseded = แถวของใบเก่าที่มีใบใหม่กว่าสั่งสินค้าเดียวกันแทนแล้ว — ดูใบที่คีย์นอกช่วงด้วย (extraRows)
   const superseded = useMemo(() => {
     if (!latestOnly) return new Map();
     const seen = new Set(rows.map(lineKey));
     return supersededLines([...rows, ...extraRows.filter(r => !seen.has(lineKey(r)))].filter(countThis), sortKey);
   }, [latestOnly, rows, extraRows, countThis]);
+  // ทุกแถวที่โหลดอยู่ (ในช่วง + ใบวันส่งเดียวกันที่คีย์นอกช่วง) ตามหมวดที่ดู · allLive = ไม่รวมใบที่ยกเลิก
+  const allLoaded = useMemo(() => {
+    const seen = new Set(rows.map(lineKey));
+    return [...rows, ...extraRows.filter(r => !seen.has(lineKey(r)))].filter(r => !onlyPlan || isPlan(r.itemCode));
+  }, [rows, extraRows, onlyPlan, isPlan]);
+  const allLive = useMemo(() => allLoaded.filter(countThis), [allLoaded, countThis]);
+  // วันส่งที่แพลนแล้ว: ส่วนที่คีย์เพิ่มหลังแพลน หักยอดที่แพลนไว้ออก (ดู lib/planDone.mjs)
+  const additions = useMemo(() => {
+    if (!doneMap.size) return [];
+    // ใบที่อยู่ในรอบแพลนแล้วสาขามายกเลิกทีหลัง ของสั่งไปแล้ว ต้องเอามาหักด้วย ไม่งั้นคีย์ใหม่แทนใบที่ยกเลิกจะนับเต็ม
+    const planned = allLoaded.filter(r => {
+      if (countThis(r)) return true;
+      const at = cancelledInfo.get(cancelKey(r.branch, r.orderNo))?.cancelledAt || '';
+      const doneAt = doneMap.get(deliverOf(r))?.at || '';
+      return Boolean(doneAt) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(at) && at.slice(0, 16) >= doneAt;
+    });
+    const inScope = new Set(scopeAll.map(lineKey));
+    return planAdditions({
+      rows: allLive.filter(r => !superseded.has(lineKey(r))), planned, done: doneMap, timeKey: sortKey, replace: latestOnly,
+    }).map(x => ({ ...x, inScope: inScope.has(lineKey(x.row)) }));
+  }, [doneMap, allLoaded, allLive, countThis, cancelledInfo, scopeAll, superseded, latestOnly]);
+  // แถวที่ใช้คำนวณ: วันส่งที่แพลนแล้วเหลือแค่ส่วนที่เพิ่ม (qty/total ปรับแล้ว · plan = ยอดเดิมไว้แสดง)
+  const scopeRows = useMemo(() => {
+    if (showDone || !doneMap.size) return scopeAll;
+    const extra = additions.filter(x => x.inScope && x.add > 0).map(({ row, add, planned, ordered }) => ({
+      ...row, qty: add, total: row.qty ? row.total * (add / row.qty) : 0, plan: { planned, ordered },
+    }));
+    return [...scopeAll.filter(r => !doneMap.has(deliverOf(r))), ...extra];
+  }, [scopeAll, doneMap, showDone, additions]);
+
+  // ชุดที่ใช้คำนวณจริง — ใช้ต่อทั้งสรุป/รายละเอียด/Excel จะได้เป็นชุดเดียวกันหมด
   const baseRows = useMemo(
     () => scopeRows.filter(r => countThis(r) && !superseded.has(lineKey(r))), [scopeRows, countThis, superseded]);
+  // ปุ่มเลือกวันที่ส่ง — ทุกวันที่มีใบในช่วง/หมวดที่ดูอยู่ (ไม่ตามตัวกรองสาขา เพราะเครื่องหมายมีผลทุกสาขา)
+  const doneDates = useMemo(() => {
+    const g = {};
+    scopeAll.forEach(r => {
+      const d = deliverOf(r);
+      if (!isISODateStr(d) || !countThis(r)) return;
+      const x = g[d] || (g[d] = { date: d, b: new Set(), i: new Set() });
+      x.b.add(r.branch); x.i.add(r.itemCode);
+    });
+    return Object.values(g).map(x => ({ date: x.date, branches: x.b.size, items: x.i.size }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [scopeAll, countThis]);
+  const saveDone = body => {
+    setDoneSaving(true);
+    planDoneCall(body)
+      .catch(err => setPlanDone(d => ({ ...d, error: `บันทึกไม่สำเร็จ — ${err.message}` })))
+      .finally(() => setDoneSaving(false));
+  };
+  const markDone = dates => {
+    // ใบของวันนั้นที่คีย์นอกช่วงวันที่สั่งที่เลือก ไม่ได้อยู่ในยอดบนจอ/Excel แต่จะถือว่าแพลนแล้วด้วย — ถามก่อน
+    const want = new Set(dates);
+    const inScope = new Set(scopeAll.map(lineKey));
+    const outside = new Set(allLive
+      .filter(r => want.has(deliverOf(r)) && !inScope.has(lineKey(r)) && !superseded.has(lineKey(r)))
+      .map(r => `${r.branch} #${r.orderNo}`));
+    if (outside.size && !window.confirm(
+      `มีใบของวันส่งนี้อีก ${outside.size} ใบที่คีย์นอกช่วงวันที่สั่งที่เลือก จึงไม่ได้อยู่ในยอดบนจอ:\n${[...outside].slice(0, 12).join(', ')}${outside.size > 12 ? ' …' : ''}\n\nทำเครื่องหมายว่าแพลนแล้วรวมใบเหล่านี้ด้วยไหม`)) return;
+    const stamps = latestStamps(allLive, sortKey);
+    saveDone({ action: 'mark', dates: dates.filter(d => stamps[d]).map(d => ({ date: d, asOf: stamps[d] })) });
+  };
   // แถวที่ตัดออกเพราะซ้ำ (เฉพาะที่อยู่ในช่วง/หมวด/สาขาที่ดูอยู่) — ไว้บอกจำนวนบรรทัดที่ตัด
   const supersededRows = useMemo(
     () => scopeRows.filter(r => superseded.has(lineKey(r)) && (!branchFilter || r.branch === branchFilter)),
@@ -456,6 +539,7 @@ export default function PlanList() {
       const dd = r.deliverDate || r.receiveDate || '—';
       const slot = g[k].byDeliver[dd] || (g[k].byDeliver[dd] = { qty: 0, pending: 0 });
       slot.qty += r.qty;
+      if (r.plan) slot.added = true;
       if (r.received === false) slot.pending++;
       const key = sortKey(r);
       if (key > g[k]._key) { g[k]._key = key; g[k].lastRecorded = r.orderDate; }
@@ -486,7 +570,8 @@ export default function PlanList() {
   const dupAll = useMemo(() => {
     const groups = {};
     const seen = new Set(rows.map(lineKey));
-    const outside = extraRows.filter(r => !seen.has(lineKey(r)) && (!onlyPlan || isPlan(r.itemCode)));
+    const hide = r => !showDone && doneMap.has(deliverOf(r));   // วันที่แพลนแล้วดูที่แถบวันที่ส่งแทน
+    const outside = extraRows.filter(r => !seen.has(lineKey(r)) && !hide(r) && (!onlyPlan || isPlan(r.itemCode)));
     const add = (r, inRange) => {
       if (branchFilter && r.branch !== branchFilter) return;
       const date = r.deliverDate || r.receiveDate;
@@ -504,7 +589,7 @@ export default function PlanList() {
       if (superseded.has(lineKey(r))) { (it.dropped || (it.dropped = new Set())).add(String(r.orderNo)); o.dropped = (o.dropped || 0) + 1; }
     };
     // ใส่ใบที่ยกเลิกด้วย (scopeRows) เพื่อรู้ว่าจุดไหน "เคยซ้ำ แต่สาขายกเลิกใบซ้ำไปแล้ว"
-    scopeRows.forEach(r => add(r, true));
+    scopeRows.forEach(r => { if (!hide(r)) add(r, true); });
     outside.forEach(r => add(r, false));
     const active = [], resolved = [];
     Object.values(groups).forEach(g => {
@@ -530,7 +615,7 @@ export default function PlanList() {
     });
     const byDate = (a, b) => a.date.localeCompare(b.date) || a.branch.localeCompare(b.branch);
     return { active: active.sort(byDate), resolved: resolved.sort(byDate) };
-  }, [rows, scopeRows, extraRows, branchFilter, onlyPlan, isPlan, countThis, superseded]);
+  }, [rows, scopeRows, extraRows, branchFilter, onlyPlan, isPlan, countThis, superseded, showDone, doneMap]);
   // จุดที่ยังซ้ำจริง (ไม่นับใบที่ยกเลิก) · จุดที่หายไปเพราะสาขายกเลิกใบซ้ำแล้ว
   const dupAlerts = dupAll.active;
   const dupResolved = dupAll.resolved;
@@ -617,24 +702,27 @@ export default function PlanList() {
     const codes = new Set(filtered.map(x => x.itemCode));
     const detailSrc = baseRows.filter(r =>
       codes.has(r.itemCode) && (!branchFilter || r.branch === branchFilter));
+    const hasAdded = detailSrc.some(r => r.plan);
+    if (hasAdded) detAoa[0].push('หมายเหตุ');
     [...detailSrc].sort((a, b) => sortKey(b).localeCompare(sortKey(a))).forEach(r =>
-      detAoa.push([r.orderDate, r.recordTime, r.deliverDate || r.receiveDate, r.branch, r.orderNo, r.itemCode, r.itemName, r.qty, r.unit, r.unitPrice, r.total, statusText(r), r.recordedBy]));
+      detAoa.push([r.orderDate, r.recordTime, r.deliverDate || r.receiveDate, r.branch, r.orderNo, r.itemCode, r.itemName, r.qty, r.unit, r.unitPrice, r.total, statusText(r), r.recordedBy, ...(hasAdded ? [planNote(r)] : [])]));
     const ws2 = XLSX.utils.aoa_to_sheet(detAoa);
-    ws2['!cols'] = [{ wch: 12 }, { wch: 9 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 34 }, { wch: 9 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }];
-    for (let c = 0; c < 13; c++) { const cell = ws2[XLSX.utils.encode_cell({ r: 0, c })]; if (cell) cell.s = HEAD_STYLE; }
+    ws2['!cols'] = [{ wch: 12 }, { wch: 9 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 34 }, { wch: 9 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 40 }];
+    for (let c = 0; c < detAoa[0].length; c++) { const cell = ws2[XLSX.utils.encode_cell({ r: 0, c })]; if (cell) cell.s = HEAD_STYLE; }
     XLSX.utils.book_append_sheet(wb, ws2, 'รายละเอียดทั้งหมด');
 
     // ยอดตามวันที่ส่ง: ของที่คีย์ในช่วงวันที่สั่งนี้ ต้องส่งวันไหน รายการไหน เท่าไหร่
-    const delAoa = [['วันที่ส่ง', 'วัน', 'รหัสสินค้า', 'ชื่อสินค้า', 'หน่วย', 'จำนวน', 'ยังรอรับ (ใบ)']];
+    const delAoa = [['วันที่ส่ง', 'วัน', 'รหัสสินค้า', 'ชื่อสินค้า', 'หน่วย', 'จำนวน', 'ยังรอรับ (ใบ)', ...(hasAdded ? ['หมายเหตุ'] : [])]];
     filtered
       .flatMap(x => x.deliveries.map(d => ({ ...d, x })))
       .sort((a, b) => a.date.localeCompare(b.date) || b.qty - a.qty)
-      .forEach(({ date, qty, pending, x }) => delAoa.push([
+      .forEach(({ date, qty, pending, added, x }) => delAoa.push([
         date, date === '—' ? '' : dayParts(date).dow, x.itemCode, x.itemName, x.unit, qty, pending || 0,
+        ...(hasAdded ? [added ? 'เฉพาะส่วนที่เพิ่มหลังแพลน' : ''] : []),
       ]));
     const ws3 = XLSX.utils.aoa_to_sheet(delAoa);
-    ws3['!cols'] = [{ wch: 12 }, { wch: 5 }, { wch: 12 }, { wch: 36 }, { wch: 8 }, { wch: 10 }, { wch: 12 }];
-    for (let c = 0; c < 7; c++) { const cell = ws3[XLSX.utils.encode_cell({ r: 0, c })]; if (cell) cell.s = HEAD_STYLE; }
+    ws3['!cols'] = [{ wch: 12 }, { wch: 5 }, { wch: 12 }, { wch: 36 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 28 }];
+    for (let c = 0; c < delAoa[0].length; c++) { const cell = ws3[XLSX.utils.encode_cell({ r: 0, c })]; if (cell) cell.s = HEAD_STYLE; }
     XLSX.utils.book_append_sheet(wb, ws3, 'ตามวันที่ส่ง');
 
     // คีย์ซ้ำ — สาขาเดียวกัน วันที่ส่งเดียวกัน มีหลายใบ (มีเฉพาะตอนเจอ และตอนรวมทุกใบเท่านั้น
@@ -694,7 +782,7 @@ export default function PlanList() {
         const aoa = [
           [item.itemName ? `${item.itemName} (รหัส ${item.itemCode})` : `รหัส ${item.itemCode}`],
           [`วันที่สั่ง ${dateFrom} ถึง ${dateTo}${branchFilter ? ` · เฉพาะสาขา ${branchFilter}` : ''}`],
-          [`หน่วย: ${item.unit || '—'} · ตัวเลขในตารางคือจำนวนที่ต้องส่ง · พื้นเหลือง = ยังไม่ได้รับ · พื้นเขียว = รับแล้ว`],
+          [`หน่วย: ${item.unit || '—'} · ตัวเลขในตารางคือจำนวนที่ต้องส่ง · พื้นเหลือง = ยังไม่ได้รับ · พื้นเขียว = รับแล้ว${src.some(r => r.plan) ? ` · วันส่ง ${[...new Set(src.filter(r => r.plan).map(deliverOf))].sort().map(d => { const t = dayParts(d); return `${t.day}/${t.month}`; }).join(', ')} เฉพาะส่วนที่เพิ่มหลังแพลน` : ''}`],
           [],
           ['สาขา', ...dates.map(d => { const t = dayParts(d); return `${t.dow} ${t.day}/${t.month}`; }), 'รวม'],
         ];
@@ -756,6 +844,14 @@ export default function PlanList() {
       <span className="text-rose-500">
         อ่านรูปแบบ “วันที่สั่ง” จากต้นทางไม่ออกทั้ง {dataRange.unreadable.toLocaleString()} แถว
         (ตัวอย่างค่าที่ได้มา: “{rows[0]?.orderDate || 'ว่าง'}”) — กรองตามวันที่จึงไม่เหลืออะไรเลย
+      </span>
+    );
+
+    if (!scopeRows.length && scopeAll.length) return (
+      <span>
+        ทุกวันที่ส่งในช่วงนี้ทำเครื่องหมายว่าแพลนแล้ว
+        <button onClick={() => setShowDone(true)}
+          className="ml-2 text-cyan-600 hover:text-cyan-700 font-semibold underline">แสดงวันที่แพลนแล้ว</button>
       </span>
     );
 
@@ -882,7 +978,7 @@ export default function PlanList() {
               className="inline-flex items-center gap-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-600 font-semibold text-xs px-3 py-2 rounded-xl transition-all">
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> โหลดใหม่
             </button>
-            <button onClick={exportExcel} disabled={loading || !filtered.length || (latestOnly && dupCheck.state === 'loading')}
+            <button onClick={exportExcel} disabled={loading || !filtered.length || planDone.state === 'loading' || (latestOnly && dupCheck.state === 'loading')}
               title={latestOnly && dupCheck.state === 'loading' ? 'กำลังตรวจใบซ้ำที่คีย์นอกช่วงวันที่ รอสักครู่' : undefined}
               className="inline-flex items-center gap-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs px-4 py-2 rounded-xl transition-all">
               <Download size={14} /> Export Excel
@@ -935,6 +1031,15 @@ export default function PlanList() {
           <div className="m-4 p-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 flex items-start gap-2">
             <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /><span>{warning}</span>
           </div>
+        )}
+
+        {!loading && !error && (
+          <PlanDoneBar dates={doneDates} done={doneMap} today={todayISO()}
+            dayLabel={d => { const t = dayParts(d); return `${t.dow} ${t.day}/${t.month}`; }}
+            busy={planDone.state === 'loading' || dupCheck.state === 'loading'} saving={doneSaving}
+            error={planDone.error} onRetry={loadPlanDone} late={showDone ? [] : additions} checkNote={dupCheck.state === 'error' ? dupCheck.message : ''}
+            onMark={markDone} onUnmark={dates => saveDone({ action: 'unmark', dates })}
+            showDone={showDone} setShowDone={setShowDone} />
         )}
 
         {/* ใบเบิกที่สาขายกเลิก — ตัดออกจากยอดแล้ว แต่ยังให้เห็นว่าตัดอะไรไป */}
@@ -1147,10 +1252,12 @@ export default function PlanList() {
                           );
                           return (
                             <span key={d.date}
-                              title={(dup ? 'คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้ · ' : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')
+                              title={(d.added ? 'เฉพาะส่วนที่เพิ่มหลังแพลนวันนี้ไปแล้ว · ' : '') + (dup ? 'คีย์ซ้ำ: มีมากกว่า 1 ใบในวันที่ส่งนี้ · ' : '') + (d.pending ? `ยังรอรับ ${d.pending} ใบ` : 'รับครบแล้ว')
                                 + (d.cx ? (includeCancelled ? ` · รวมใบที่ยกเลิก ${fmtNum(d.cx)}` : ` · ตัดใบที่ยกเลิกออก ${fmtNum(d.cx)} (เดิม ${fmtNum(d.qty + d.cx)})`) : '')}
                               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono whitespace-nowrap border ${dup
                                 ? 'bg-rose-50 border-rose-300 text-rose-700 ring-1 ring-rose-200'
+                                : d.added
+                                ? 'bg-cyan-50 border-cyan-300 text-cyan-800'
                                 : d.cx
                                 ? 'bg-violet-50 border-violet-300 text-violet-800'
                                 : d.pending
@@ -1158,7 +1265,8 @@ export default function PlanList() {
                                 : 'bg-emerald-50 border-emerald-100 text-emerald-800'}`}>
                               {dup && <AlertTriangle size={11} className="text-rose-600" />}
                               <span>{t ? `${t.dow} ${t.day}/${t.month}` : 'ไม่ระบุ'}</span>
-                              <span className="font-bold">{fmtNum(d.qty)}</span>
+                              <span className="font-bold">{d.added ? '+' : ''}{fmtNum(d.qty)}</span>
+                              {d.added && <span className="font-sans font-semibold">เพิ่ม</span>}
                               {d.cx > 0 && !includeCancelled && <span className="line-through text-violet-500">{fmtNum(d.qty + d.cx)}</span>}
                             </span>
                           );
@@ -1321,7 +1429,10 @@ export default function PlanList() {
                           <td className="px-3 py-1.5 font-mono whitespace-nowrap">{r.orderDate} <span className="text-slate-400">{r.recordTime}</span></td>
                           <td className="px-3 py-1.5 font-semibold">{r.branch}</td>
                           <td className="px-3 py-1.5 font-mono text-slate-500">{r.orderNo}</td>
-                          <td className="px-3 py-1.5 text-right font-mono">{fmtNum(r.qty)} {r.unit}</td>
+                          <td className="px-3 py-1.5 text-right font-mono">
+                            {r.plan ? '+' : ''}{fmtNum(r.qty)} {r.unit}
+                            {r.plan && <span className="block text-[10px] font-sans text-cyan-700">{planNote(r)}</span>}
+                          </td>
                           <td className="px-3 py-1.5 text-right font-mono">{fmtMoney(r.unitPrice)}</td>
                           <td className="px-3 py-1.5 text-right font-mono font-semibold">{fmtMoney(r.total)}</td>
                           <td className="px-3 py-1.5 whitespace-nowrap font-mono">{r.deliverDate || r.receiveDate || '—'}</td>
