@@ -5,6 +5,8 @@ import { isIncludedBranch } from '../lib/excludedBranches';
 import { makePlanMatcher, normItemCode, validateItemCode, STATUS_INACTIVE } from '../lib/planItems';
 import { cancelKey } from '../lib/planCancelled';
 import { lineKey, supersededLines } from '../lib/planLatest.mjs';
+import { deliverOf, latestStamps, lateLines } from '../lib/planDone.mjs';
+import PlanDoneBar from './PlanDoneBar';
 
 /*
  * จัดซื้อ — แพลนสินค้า: ใบสั่งของจริงของแต่ละสาขา ผ่าน /api/plan
@@ -160,6 +162,20 @@ export default function PlanList() {
   const [includeCancelled, setIncludeCancelled] = useState(false);
   // สินค้าเดียวกัน สาขา+วันที่ส่งเดียวกัน อยู่หลายใบ: true = ใช้ยอดใบล่าสุด · false = รวมทุกใบ (ดู lib/planLatest.mjs)
   const [latestOnly, setLatestOnly] = useState(true);
+  // วันที่ส่งที่แพลนไปแล้ว (dbo.plan_done_date ผ่าน /api/plan-done) — ไม่แสดง/ไม่คำนวณ/ไม่ export ซ้ำ
+  const [planDone, setPlanDone] = useState({ state: 'loading', list: [], error: '' });
+  const [doneSaving, setDoneSaving] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  const planDoneCall = body => fetch('/api/plan-done', body && {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then(async r => {
+    const res = await r.json().catch(() => ({ message: `เซิร์ฟเวอร์ตอบไม่ใช่ข้อมูล (HTTP ${r.status})` }));
+    if (res.status !== 'success') throw new Error([res.message || 'ทำรายการไม่สำเร็จ', res.hint].filter(Boolean).join('\n→ '));
+    setPlanDone({ state: 'done', list: res.data || [], error: '' });
+  });
+  const loadPlanDone = () => planDoneCall().catch(err =>
+    // อ่านไม่ได้ = ไม่รู้ว่าวันไหนแพลนแล้ว ยอดบนจอรวมทุกวัน ต้องบอกให้รู้ ไม่ปล่อยให้คิดว่าตัดแล้ว
+    setPlanDone(d => ({ ...d, state: 'error', error: `อ่านวันที่แพลนแล้วไม่ได้ — ${d.list.length ? 'ใช้รายการที่โหลดไว้ก่อนหน้า' : 'ยอดตอนนี้รวมทุกวัน'} (${err.message})` })));
   const [cxOpen, setCxOpen] = useState(false);
   const cxReqId = useRef(0);
   const loadCancelled = () => {
@@ -184,6 +200,7 @@ export default function PlanList() {
     const myId = ++reqId.current;
     setLoading(true);
     loadCancelled();
+    loadPlanDone();
     fetch(`/api/plan?from=${dateFrom}&to=${dateTo}`)
       .then(async r => {
         // เซิร์ฟเวอร์ล่มมักตอบเป็นหน้า HTML ไม่ใช่ JSON — กัน error ดิบ ๆ ที่ผู้ใช้อ่านไม่รู้เรื่อง
@@ -378,7 +395,8 @@ export default function PlanList() {
     [includeCancelled, isCancelledRow]);
 
   // คัดตามหมวด + ช่วงวันที่สั่ง (ยังรวมใบที่ยกเลิก) — ฐานของทั้ง baseRows และรายการใบที่ยกเลิก
-  const scopeRows = useMemo(() => rows.filter(r => {
+  // scopeAll ยังรวมวันที่แพลนแล้ว (ไว้ทำปุ่มเลือกวันที่) · scopeRows ตัดวันที่แพลนแล้วออก ใช้คำนวณทุกอย่างต่อจากนี้
+  const scopeAll = useMemo(() => rows.filter(r => {
     if (onlyPlan && !isPlan(r.itemCode)) return false;
     if (!dateFrom && !dateTo) return true;
     const iso = toISO(r.orderDate);
@@ -387,6 +405,10 @@ export default function PlanList() {
     if (dateTo && iso > dateTo) return false;
     return true;
   }), [rows, dateFrom, dateTo, onlyPlan, isPlan]);
+  const doneMap = useMemo(() => new Map(planDone.list.map(d => [d.date, d])), [planDone.list]);
+  const scopeRows = useMemo(
+    () => (showDone || !doneMap.size ? scopeAll : scopeAll.filter(r => !doneMap.has(deliverOf(r)))),
+    [scopeAll, doneMap, showDone]);
 
   // ชุดที่ใช้คำนวณจริง — ใช้ต่อทั้งสรุป/รายละเอียด/Excel จะได้เป็นชุดเดียวกันหมด
   // superseded = แถวของใบเก่าที่มีใบใหม่กว่าสั่งสินค้าเดียวกันแทนแล้ว — ดูใบที่คีย์นอกช่วงด้วย (extraRows)
@@ -397,6 +419,45 @@ export default function PlanList() {
   }, [latestOnly, rows, extraRows, countThis]);
   const baseRows = useMemo(
     () => scopeRows.filter(r => countThis(r) && !superseded.has(lineKey(r))), [scopeRows, countThis, superseded]);
+  // ปุ่มเลือกวันที่ส่ง — ทุกวันที่มีใบในช่วง/หมวดที่ดูอยู่ (ไม่ตามตัวกรองสาขา เพราะเครื่องหมายมีผลทุกสาขา)
+  const doneDates = useMemo(() => {
+    const g = {};
+    scopeAll.forEach(r => {
+      const d = deliverOf(r);
+      if (!isISODateStr(d) || !countThis(r)) return;
+      const x = g[d] || (g[d] = { date: d, b: new Set(), i: new Set() });
+      x.b.add(r.branch); x.i.add(r.itemCode);
+    });
+    return Object.values(g).map(x => ({ date: x.date, branches: x.b.size, items: x.i.size }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [scopeAll, countThis]);
+  // ทุกแถวที่โหลดอยู่ (ในช่วง + ใบวันส่งเดียวกันที่คีย์นอกช่วง) ไม่รวมใบที่ยกเลิก
+  const allLive = useMemo(() => {
+    const seen = new Set(rows.map(lineKey));
+    return [...rows, ...extraRows.filter(r => !seen.has(lineKey(r)))]
+      .filter(r => countThis(r) && (!onlyPlan || isPlan(r.itemCode)));
+  }, [rows, extraRows, countThis, onlyPlan, isPlan]);
+  const late = useMemo(() => (doneMap.size
+    ? lateLines({ rows: allLive.filter(r => !superseded.has(lineKey(r))), allRows: allLive, done: doneMap, timeKey: sortKey })
+    : []), [allLive, superseded, doneMap]);
+  const saveDone = body => {
+    setDoneSaving(true);
+    planDoneCall(body)
+      .catch(err => setPlanDone(d => ({ ...d, error: `บันทึกไม่สำเร็จ — ${err.message}` })))
+      .finally(() => setDoneSaving(false));
+  };
+  const markDone = dates => {
+    // ใบของวันนั้นที่คีย์นอกช่วงวันที่สั่งที่เลือก ไม่ได้อยู่ในยอดบนจอ/Excel แต่จะถือว่าแพลนแล้วด้วย — ถามก่อน
+    const want = new Set(dates);
+    const inScope = new Set(scopeAll.map(lineKey));
+    const outside = new Set(allLive
+      .filter(r => want.has(deliverOf(r)) && !inScope.has(lineKey(r)) && !superseded.has(lineKey(r)))
+      .map(r => `${r.branch} #${r.orderNo}`));
+    if (outside.size && !window.confirm(
+      `มีใบของวันส่งนี้อีก ${outside.size} ใบที่คีย์นอกช่วงวันที่สั่งที่เลือก จึงไม่ได้อยู่ในยอดบนจอ:\n${[...outside].slice(0, 12).join(', ')}${outside.size > 12 ? ' …' : ''}\n\nทำเครื่องหมายว่าแพลนแล้วรวมใบเหล่านี้ด้วยไหม`)) return;
+    const stamps = latestStamps(allLive, sortKey);
+    saveDone({ action: 'mark', dates: dates.filter(d => stamps[d]).map(d => ({ date: d, asOf: stamps[d] })) });
+  };
   // แถวที่ตัดออกเพราะซ้ำ (เฉพาะที่อยู่ในช่วง/หมวด/สาขาที่ดูอยู่) — ไว้บอกจำนวนบรรทัดที่ตัด
   const supersededRows = useMemo(
     () => scopeRows.filter(r => superseded.has(lineKey(r)) && (!branchFilter || r.branch === branchFilter)),
@@ -759,6 +820,14 @@ export default function PlanList() {
       </span>
     );
 
+    if (!scopeRows.length && scopeAll.length) return (
+      <span>
+        ทุกวันที่ส่งในช่วงนี้ทำเครื่องหมายว่าแพลนแล้ว
+        <button onClick={() => setShowDone(true)}
+          className="ml-2 text-cyan-600 hover:text-cyan-700 font-semibold underline">แสดงวันที่แพลนแล้ว</button>
+      </span>
+    );
+
     if (!baseRows.length && onlyPlan) return (
       <span>
         ไม่มีการสั่งของในหมวดแพลนช่วง {dateFrom} ถึง {dateTo} (ใบสั่งช่วงนี้มี {rows.length.toLocaleString()} แถว แต่เป็นหมวดอื่นทั้งหมด)
@@ -882,7 +951,7 @@ export default function PlanList() {
               className="inline-flex items-center gap-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-600 font-semibold text-xs px-3 py-2 rounded-xl transition-all">
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> โหลดใหม่
             </button>
-            <button onClick={exportExcel} disabled={loading || !filtered.length || (latestOnly && dupCheck.state === 'loading')}
+            <button onClick={exportExcel} disabled={loading || !filtered.length || planDone.state === 'loading' || (latestOnly && dupCheck.state === 'loading')}
               title={latestOnly && dupCheck.state === 'loading' ? 'กำลังตรวจใบซ้ำที่คีย์นอกช่วงวันที่ รอสักครู่' : undefined}
               className="inline-flex items-center gap-2 bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold text-xs px-4 py-2 rounded-xl transition-all">
               <Download size={14} /> Export Excel
@@ -935,6 +1004,15 @@ export default function PlanList() {
           <div className="m-4 p-3 bg-amber-50 border border-amber-100 rounded-xl text-sm text-amber-800 flex items-start gap-2">
             <AlertCircle size={16} className="flex-shrink-0 mt-0.5" /><span>{warning}</span>
           </div>
+        )}
+
+        {!loading && !error && (
+          <PlanDoneBar dates={doneDates} done={doneMap} today={todayISO()}
+            dayLabel={d => { const t = dayParts(d); return `${t.dow} ${t.day}/${t.month}`; }}
+            busy={planDone.state === 'loading' || dupCheck.state === 'loading'} saving={doneSaving}
+            error={planDone.error} onRetry={loadPlanDone} late={late}
+            onMark={markDone} onUnmark={dates => saveDone({ action: 'unmark', dates })}
+            showDone={showDone} setShowDone={setShowDone} />
         )}
 
         {/* ใบเบิกที่สาขายกเลิก — ตัดออกจากยอดแล้ว แต่ยังให้เห็นว่าตัดอะไรไป */}
