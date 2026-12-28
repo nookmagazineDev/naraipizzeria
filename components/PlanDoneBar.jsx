@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckSquare, Square, ChevronDown, ChevronUp, Loader2, AlertCircle } from 'lucide-react';
+import { PlusCircle, CheckSquare, Square, ChevronDown, ChevronUp, Loader2, AlertCircle } from 'lucide-react';
 
 /*
  * แถบ "วันที่ส่งที่แพลนแล้ว" ของหน้า จัดซื้อ › แพลนสินค้า
  * กดวันที่ = ทำเครื่องหมายว่าสั่งของไปแล้ว → วันนั้นหายจากตาราง ยอดรวม และ Excel · กดซ้ำ = เอากลับมา
- * ถ้ามีใบของวันที่แพลนแล้วคีย์เข้ามาใหม่ จะเตือนไว้ ไม่บวกให้เอง (อาจเป็นใบแทนหรือสั่งเพิ่ม ต้องให้คนดู)
+ * ถ้ามีใบของวันที่แพลนแล้วคีย์เข้ามาใหม่ ตาราง/Excel แสดงแค่ส่วนที่เพิ่ม (หักที่แพลนไว้แล้ว) แถบนี้บอกที่มา
  */
 const fmtNum = v => Number(v || 0).toLocaleString('th-TH', { maximumFractionDigits: 2 });
 
 export default function PlanDoneBar({
-  dates, done, today, dayLabel, busy, saving, error, onRetry, onMark, onUnmark, showDone, setShowDone, late,
+  dates, done, today, dayLabel, busy, saving, error, onRetry, onMark, onUnmark, showDone, setShowDone, late, checkNote,
 }) {
   const [pastOpen, setPastOpen] = useState(false);
   const past = dates.filter(d => d.date < today);
@@ -20,7 +20,7 @@ export default function PlanDoneBar({
 
   const chip = d => {
     const info = done.get(d.date);
-    const lateHere = late.some(x => x.date === d.date);
+    const lateHere = late.some(x => x.date === d.date && x.add > 0);
     return (
       <button key={d.date} type="button" disabled={locked} aria-pressed={Boolean(info)}
         onClick={() => (info ? onUnmark([d.date]) : onMark([d.date]))}
@@ -28,11 +28,11 @@ export default function PlanDoneBar({
           ? `แพลนแล้ว${info.by ? ` โดย ${info.by}` : ''}${info.at ? ` เมื่อ ${info.at}` : ''} — กดเพื่อเอากลับมาคำนวณ`
           : `${d.branches} สาขา · ${d.items} สินค้า — กดเมื่อสั่งของวันนี้ไปแล้ว`}
         className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${info
-          ? `bg-emerald-50 text-emerald-700 ${lateHere ? 'border-amber-400' : 'border-emerald-300'}`
+          ? `bg-emerald-50 text-emerald-700 ${lateHere ? 'border-cyan-400' : 'border-emerald-300'}`
           : 'bg-white border-slate-200 text-slate-700 hover:border-cyan-400'}`}>
         {info ? <CheckSquare size={14} /> : <Square size={14} className="text-slate-300" />}
         <span className={info ? 'line-through' : ''}>{dayLabel(d.date)}</span>
-        {lateHere && <AlertTriangle size={12} className="text-amber-600" />}
+        {lateHere && <span className="text-cyan-700">+เพิ่ม</span>}
       </button>
     );
   };
@@ -44,7 +44,7 @@ export default function PlanDoneBar({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="text-sm font-bold text-slate-700">วันที่ส่งที่แพลนแล้ว</span>
           <span className="text-xs text-slate-500 flex-1 min-w-[220px]">
-            กดวันที่ที่สั่งของไปแล้ว วันนั้นจะไม่แสดง ไม่คำนวณ และไม่ออกใน Excel (ทุกเครื่องเห็นเหมือนกัน)
+            กดวันที่ที่สั่งของไปแล้ว ตารางและ Excel จะไม่แสดงยอดที่แพลนแล้ว เหลือแค่ส่วนที่คีย์เพิ่มทีหลัง (ทุกเครื่องเห็นเหมือนกัน)
           </span>
           {(busy || saving) && <span className="inline-flex items-center gap-1 text-xs text-slate-400"><Loader2 size={12} className="animate-spin" /> {saving ? 'กำลังบันทึก…' : 'กำลังโหลด…'}</span>}
           {doneCount > 0 && (
@@ -79,25 +79,30 @@ export default function PlanDoneBar({
         </div>
       </div>
       {late.length > 0 && (
-        <div className="border-t border-amber-200 bg-amber-50 rounded-b-xl px-3 py-2.5 text-xs text-amber-900 space-y-1.5">
-          <div className="font-bold flex items-center gap-1.5"><AlertTriangle size={14} /> มีใบสั่งคีย์เข้ามาหลังแพลนไปแล้ว — ยังไม่รวมในยอด</div>
-          {[...new Set(late.map(x => x.date))].map(date => (
+        <div className="border-t border-cyan-200 bg-cyan-50 rounded-b-xl px-3 py-2.5 text-xs text-cyan-950 space-y-1.5">
+          <div className="font-bold flex items-center gap-1.5">
+            <PlusCircle size={14} className="text-cyan-700" /> มีใบสั่งคีย์เพิ่มหลังแพลนไปแล้ว — ตารางและ Excel แสดงเฉพาะส่วนที่เพิ่ม
+          </div>
+          {checkNote && <div className="text-amber-700">ตรวจใบที่คีย์นอกช่วงไม่ได้ ({checkNote}) — ยอดที่แพลนไว้อาจหักไม่ครบ ตรวจก่อนสั่ง</div>}
+          {[...new Set(late.map(x => x.date))].sort().map(date => (
             <div key={date} className="flex flex-wrap items-start gap-x-2 gap-y-1">
               <span className="font-semibold whitespace-nowrap">ส่ง {dayLabel(date)}:</span>
               <span className="flex-1 min-w-[240px]">
                 {late.filter(x => x.date === date).map((x, i) => (
-                  <span key={`${x.branch}${x.orderNo}${x.itemCode}${i}`}>
+                  <span key={`${x.row.branch}${x.row.orderNo}${x.row.itemCode}${i}`} className={x.add > 0 ? '' : 'text-slate-500'}>
                     {i > 0 && ' · '}
-                    <b>{x.branch}</b> #{x.orderNo} {x.itemName || x.itemCode}{' '}
-                    {x.planned > 0 ? <>แพลนไว้ {fmtNum(x.planned)} ใบใหม่ <b>{fmtNum(x.qty)}</b></> : <b>{fmtNum(x.qty)}</b>} {x.unit}
-                    {!x.planned && <span className="text-amber-700"> (ไม่มีในรอบที่แพลน)</span>}
+                    <b>{x.row.branch}</b> #{x.row.orderNo} {x.row.itemName || x.row.itemCode}{' '}
+                    {x.add > 0
+                      ? <><b className="text-cyan-700">+{fmtNum(x.add)}</b> {x.row.unit} {x.planned > 0 ? `(แพลน ${fmtNum(x.planned)} · ใบใหม่ ${fmtNum(x.ordered)})` : '(ของใหม่)'}</>
+                      : <>{x.ordered < x.planned ? `ลดจาก ${fmtNum(x.planned)} เหลือ ${fmtNum(x.ordered)}` : 'เท่าเดิม'} ไม่ต้องสั่งเพิ่ม</>}
+                    {x.add > 0 && !x.inScope && <span className="text-amber-700"> คีย์นอกช่วงวันที่สั่งที่เลือก ยังไม่อยู่ในตาราง</span>}
                   </span>
                 ))}
               </span>
-              <button type="button" disabled={locked} onClick={() => onMark([date])} title="รับทราบแล้ว/สั่งเพิ่มไปแล้ว — ปิดคำเตือนนี้"
-                className="px-2 py-0.5 rounded border border-amber-300 bg-white font-semibold whitespace-nowrap disabled:opacity-50">จัดการแล้ว</button>
+              <button type="button" disabled={locked} onClick={() => onMark([date])} title="สั่งส่วนที่เพิ่มแล้ว — ส่วนนี้จะหายจากตารางและ Excel"
+                className="px-2 py-0.5 rounded border border-cyan-300 bg-white font-semibold whitespace-nowrap disabled:opacity-50">แพลนส่วนเพิ่มแล้ว</button>
               <button type="button" disabled={locked} onClick={() => onUnmark([date])}
-                className="px-2 py-0.5 rounded border border-amber-300 bg-white font-semibold whitespace-nowrap disabled:opacity-50">เอาวันนี้กลับมาคำนวณ</button>
+                className="px-2 py-0.5 rounded border border-slate-300 bg-white font-semibold text-slate-600 whitespace-nowrap disabled:opacity-50">เอาทั้งวันกลับมาคำนวณ</button>
             </div>
           ))}
         </div>
