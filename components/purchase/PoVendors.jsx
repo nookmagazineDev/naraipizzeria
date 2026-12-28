@@ -3,6 +3,7 @@ import { ArrowLeft, Pencil, Plus, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { dateLabel } from '../../lib/thaiDate';
 import { VAT_TYPES } from '../../lib/purchaseCalc.mjs';
+import { ReceiptTable } from './PoReceipts';
 import PoTable from './PoTable';
 import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, Tabs, Timeline, getPurchase, inputCls, money, postPurchase, priceText, qtyText } from './ui';
 
@@ -55,9 +56,9 @@ export default function PoVendors({ vendors, onOpen, onNew }) {
 }
 
 /* บริษัทหนึ่งราย — ข้อมูล ใบสั่งซื้อทั้งหมด สินค้าและราคา ประวัติการแก้ */
-export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo, onChanged }) {
+export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo, onOpenReceipt, onChanged }) {
   const [tab, setTab] = useState('po');
-  const [info, setInfo] = useState(null);       // { orders, log, bought }
+  const [info, setInfo] = useState(null);       // { orders, receipts, log, bought }
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,7 @@ export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo
           <div key={t} className="min-w-0"><b className="block text-base sm:text-lg text-slate-900 tabular-nums break-words">{n}</b><span className="text-xs text-slate-500">{t}</span></div>
         ))}
       </Card>
-      <Tabs value={tab} onChange={setTab} items={[['po', 'ใบสั่งซื้อ'], ['items', 'สินค้าและราคา'], ['info', 'ข้อมูลบริษัท'], ['log', 'บันทึกการแก้ไข']]} />
+      <Tabs value={tab} onChange={setTab} items={[['po', 'ใบสั่งซื้อ'], ['gr', 'ใบรับของ'], ['items', 'สินค้าและราคา'], ['info', 'ข้อมูลบริษัท'], ['log', 'บันทึกการแก้ไข']]} />
       {tab === 'info' && (
         <Card className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
           {FIELDS.map(([k, label, wide, type]) => <div key={k} className={`text-sm break-words ${wide ? 'sm:col-span-2' : ''}`}><div className="text-xs text-slate-400">{label}</div>{type === 'vat' ? VAT_TYPES[vendor[k]] : vendor[k] === '' ? '-' : vendor[k]}</div>)}
@@ -96,6 +97,7 @@ export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo
       )}
       {tab !== 'info' && !info && !error && <Loading />}
       {tab === 'po' && info && <Card className="overflow-x-auto"><PoTable orders={info.orders} hideVendor onOpen={onOpenPo} empty="ยังไม่มีใบสั่งซื้อ" /></Card>}
+      {tab === 'gr' && info && <Card className="overflow-x-auto"><ReceiptTable receipts={info.receipts} hideVendor onOpen={onOpenReceipt} /></Card>}
       {tab === 'log' && info && <Card className="p-5"><Timeline log={info.log} /></Card>}
       {tab === 'items' && info && (
         <Card className="overflow-x-auto">

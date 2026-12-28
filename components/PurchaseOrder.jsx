@@ -7,12 +7,13 @@ import { ORDERED, PO_STATUS, VAT_TYPES, hasAdjusted, hasAsk, isLate, itemKey, li
 import PoDetail from './purchase/PoDetail';
 import PoEditor, { blankPo } from './purchase/PoEditor';
 import PoItems from './purchase/PoItems';
+import PoReceipts, { ReceiptDetail } from './purchase/PoReceipts';
 import PoTable from './purchase/PoTable';
 import PoVendors, { VendorDetail, VendorForm } from './purchase/PoVendors';
 import { Btn, Card, ErrorBox, Field, Loading, Modal, Tabs, getPurchase, inputCls, money, monthStart, postPurchase, todayIso } from './purchase/ui';
 
 /*
- * จัดซื้อ — ใบสั่งซื้อ (PO): ออกใบ · อนุมัติ · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย
+ * จัดซื้อ — ใบสั่งซื้อ (PO): ออกใบ · อนุมัติ · ตรวจใบรับของ · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย
  *
  * รหัส/ชื่อ/หน่วยสินค้าใช้ทะเบียนเดียวกับ QC/RD › วัตถุดิบ (/api/qcrd?sheet=item)
  * ใบ บริษัท และราคาซื้ออยู่ในตาราง dbo.po_* ผ่าน /api/purchase (ตรรกะทั้งหมดอยู่ที่ lib/purchaseSql.mjs)
@@ -33,7 +34,7 @@ const FILTERS = [
 export default function PurchaseOrder({ me }) {
   const canApprove = hasPerm(me, 'approvePo');
   const [tab, setTab] = useState('po');
-  const [page, setPage] = useState({ name: 'list' });      // list | edit | po (id) | vendor (id)
+  const [page, setPage] = useState({ name: 'list' });      // list | edit | po (id) | vendor (id) | receipt (id)
   const [base, setBase] = useState(null);                  // { vendors, sources, setting }
   const [items, setItems] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -80,6 +81,7 @@ export default function PurchaseOrder({ me }) {
   };
   const copyPo = (po) => startPo({ from: po, vendor: base.vendors.find((v) => v.id === po.vendorId && v.active) });
   const openPo = (id) => { setTab('po'); setPage({ name: 'po', id }); };
+  const openReceipt = (id) => { setTab('receipts'); setPage({ name: 'receipt', id }); };
   const openVendor = (id) => { setTab('vendors'); setPage({ name: 'vendor', id }); };
   const list = () => setPage({ name: 'list' });
 
@@ -89,7 +91,7 @@ export default function PurchaseOrder({ me }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย']]} />
+        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['receipts', 'รับของ'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย']]} />
         <Btn icon={Settings} onClick={() => setShowSetting(true)}>ตั้งค่าหัวใบ</Btn>
       </div>
       <ErrorBox>{[error, itemError].filter(Boolean).join(' · ')}</ErrorBox>
@@ -100,11 +102,15 @@ export default function PurchaseOrder({ me }) {
           onNewVendor={(after) => setVendorForm({ after })}
           onSaved={async (res, send) => { setDraft(null); toast.success(send ? `ส่ง ${res.no} ขออนุมัติแล้ว` : `บันทึกร่าง ${res.no} แล้ว`); setPage({ name: 'po', id: res.id }); refresh(); }} />
       ) : page.name === 'po' ? (
-        <PoDetail key={page.id} id={page.id} setting={base.setting} canApprove={canApprove} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onChanged={refresh} />
+        <PoDetail key={page.id} id={page.id} setting={base.setting} canApprove={canApprove} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onReceipt={openReceipt} onChanged={refresh} />
+      ) : page.name === 'receipt' ? (
+        <ReceiptDetail key={page.id} id={page.id} setting={base.setting} onBack={list} onPo={openPo} onVendor={openVendor} onChanged={refresh} />
       ) : vendor ? (
-        <VendorDetail key={vendor.id} vendor={vendor} sources={base.sources} items={items} onBack={list} onNewPo={() => startPo({ vendor })} onOpenPo={openPo} onChanged={refresh} />
+        <VendorDetail key={vendor.id} vendor={vendor} sources={base.sources} items={items} onBack={list} onNewPo={() => startPo({ vendor })} onOpenPo={openPo} onOpenReceipt={openReceipt} onChanged={refresh} />
       ) : tab === 'items' ? (
-        <PoItems items={items} sources={base.sources} vendors={base.vendors} onOpenPo={openPo} onChanged={refresh} />
+        <PoItems items={items} sources={base.sources} vendors={base.vendors} onOpenPo={openPo} onOpenReceipt={openReceipt} onChanged={refresh} />
+      ) : tab === 'receipts' ? (
+        <PoReceipts onOpen={openReceipt} />
       ) : tab === 'vendors' ? (
         <PoVendors vendors={base.vendors} onOpen={openVendor} onNew={() => setVendorForm({ after: (v) => openVendor(v.id) })} />
       ) : (

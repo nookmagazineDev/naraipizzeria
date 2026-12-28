@@ -1,5 +1,5 @@
-/* ใบสั่งซื้อ (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
-   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
+/* ใบสั่งซื้อและใบรับของ (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
+   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs, lib/receiptSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
    รันด้วย sa ครั้งเดียว เฉพาะตอนที่ login ของเว็บไม่มีสิทธิ์สร้างตาราง */
 IF OBJECT_ID(N'dbo.po_vendor', N'U') IS NULL
 CREATE TABLE dbo.po_vendor (
@@ -110,5 +110,57 @@ IF OBJECT_ID(N'dbo.po_setting', N'U') IS NULL
 CREATE TABLE dbo.po_setting (
   k VARCHAR(30)   NOT NULL CONSTRAINT PK_po_setting PRIMARY KEY,
   v NVARCHAR(500) NULL
+);
+GO
+
+IF OBJECT_ID(N'dbo.po_receipt', N'U') IS NULL
+CREATE TABLE dbo.po_receipt (
+  gr_id       INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_po_receipt PRIMARY KEY,
+  gr_no       VARCHAR(20)   NOT NULL CONSTRAINT UQ_po_receipt_no UNIQUE,
+  req_id      VARCHAR(40)   NOT NULL CONSTRAINT UQ_po_receipt_req UNIQUE,
+  kind        VARCHAR(10)   NOT NULL,
+  po_id       INT           NULL,
+  gr_date     DATE          NOT NULL,
+  vendor_id   INT           NULL,
+  vendor_name NVARCHAR(200) NOT NULL,
+  dest        NVARCHAR(100) NOT NULL,
+  inv_no      NVARCHAR(50)  NULL,
+  inv_total   DECIMAL(18,2) NULL,
+  vat         VARCHAR(4)    NOT NULL DEFAULT ('none'),
+  disc        DECIMAL(18,4) NOT NULL DEFAULT (0),
+  why         NVARCHAR(200) NULL,
+  note        NVARCHAR(500) NULL,
+  status      VARCHAR(10)   NOT NULL,
+  net_total   DECIMAL(18,2) NOT NULL DEFAULT (0),
+  ver         INT           NOT NULL DEFAULT (1),
+  created_by  NVARCHAR(100) NULL,
+  checked_by  NVARCHAR(100) NULL,
+  INDEX IX_po_receipt_date (gr_date),
+  INDEX IX_po_receipt_po (po_id),
+  INDEX IX_po_receipt_vendor (vendor_id, gr_date)
+);
+GO
+
+IF OBJECT_ID(N'dbo.po_receipt_line', N'U') IS NULL
+CREATE TABLE dbo.po_receipt_line (
+  gr_id      INT           NOT NULL,
+  seq        INT           NOT NULL,
+  item_key   NVARCHAR(50)  NOT NULL,
+  item_code  NVARCHAR(50)  NOT NULL,
+  item_name  NVARCHAR(300) NOT NULL,
+  stock_unit NVARCHAR(50)  NULL,
+  unit       NVARCHAR(50)  NOT NULL,
+  conv       DECIMAL(18,4) NOT NULL DEFAULT (1),
+  qty        DECIMAL(18,4) NOT NULL,
+  price      DECIMAL(18,4) NOT NULL DEFAULT (0),
+  disc       DECIMAL(18,4) NOT NULL DEFAULT (0),
+  in_po      BIT           NOT NULL DEFAULT (0),
+  ord_qty    DECIMAL(18,4) NULL,
+  store_qty  DECIMAL(18,4) NULL,
+  rem_qty    DECIMAL(18,4) NULL,
+  po_price   DECIMAL(18,4) NULL,
+  why        NVARCHAR(200) NULL,
+  CONSTRAINT PK_po_receipt_line PRIMARY KEY (gr_id, seq),
+  INDEX IX_po_receipt_line_item (item_key)
 );
 GO

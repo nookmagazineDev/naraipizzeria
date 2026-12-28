@@ -7,7 +7,7 @@ import { money, priceText, qtyText } from './ui';
  * ตัวใบสั่งซื้อที่ส่งให้ผู้ขาย — หน้าจอกับกระดาษใช้ element ชุดเดียวกัน
  * สไตล์อยู่ในไฟล์นี้ทั้งหมด (ไม่ใช้ Tailwind) เพราะตอนพิมพ์ยกไปวางในกรอบเปล่าที่ไม่มี CSS ของเว็บ
  */
-const CSS = `
+export const PAPER_CSS = `
 .po-paper{position:relative;min-width:560px;padding:32px 34px;background:#fff;color:#111;font:13px/1.5 'Noto Sans Thai',Inter,'Segoe UI',Tahoma,sans-serif;overflow-wrap:anywhere}
 .po-paper *{box-sizing:border-box}
 .po-paper h2{margin:0;font-size:21px;font-weight:700;line-height:1.3;text-align:right}
@@ -38,7 +38,7 @@ const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
   const store = hasAdjusted(po) || hasAsk(po);
   return (
     <div ref={ref}>
-      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: PAPER_CSS }} />
       <div className="po-paper" data-no-table-enhance>
         {STAMP[po.status] && <div className="stamp">{STAMP[po.status]}</div>}
         <div className="two hd">

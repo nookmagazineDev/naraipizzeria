@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Copy, Pencil, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { OPEN, calcStore, hasAsk, isLate, needQty, toNum } from '../../lib/purchaseCalc.mjs';
+import { OPEN, ORDERED, calcStore, hasAsk, isLate, needQty, receivedPct, toNum } from '../../lib/purchaseCalc.mjs';
+import { dateLabel } from '../../lib/thaiDate';
 import PoPaper, { printPaper } from './PoPaper';
 import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, StatusPill, Timeline, getPurchase, inputCls, money, postPurchase, qtyText, todayIso } from './ui';
 
@@ -11,7 +12,7 @@ const ASK = {
   back: { title: 'ตีกลับให้แก้', ok: 'ตีกลับ', text: () => 'ใบจะกลับไปเป็นร่าง', reason: 'ต้องแก้อะไร' },
   revise: { title: 'แก้ไขใบที่อนุมัติแล้ว', ok: 'ดึงกลับมาแก้', text: () => 'ใบจะกลับเป็นร่าง นับเป็นการแก้ไขครั้งใหม่ และต้องขออนุมัติอีกรอบ ยอดที่สโตร์แก้ไว้จะถูกล้าง', reason: 'เหตุผล' },
   cancel: { title: 'ยกเลิกใบนี้', ok: 'ยกเลิกใบ', text: () => 'ใบยังอยู่ในประวัติ แต่กลับมาใช้ไม่ได้', reason: 'เหตุผลที่ยกเลิก' },
-  close: { title: 'ปิดใบ', ok: 'ปิดใบ', text: () => 'ใช้เมื่อได้ของครบแล้ว หรือไม่รอของที่เหลือ ใบจะไม่ขึ้นในรายการรอรับของอีก', reason: 'ปิดเพราะอะไร' },
+  close: { title: 'ปิดใบ', ok: 'ปิดใบ', text: () => 'ใช้เมื่อไม่รอของที่เหลือแล้ว สโตร์จะรับของตามใบนี้ต่อไม่ได้ ถ้ารับครบระบบปิดใบให้เอง', reason: 'ปิดเพราะอะไร' },
   askNo: { title: 'ไม่อนุมัติยอดที่ขอเพิ่ม', ok: 'ไม่อนุมัติ', text: () => 'ใบจะใช้ยอดเดิมต่อ และสโตร์จะเห็นเหตุผลในประวัติของใบ', reason: 'เหตุผล' },
 };
 const DONE = {
@@ -19,8 +20,8 @@ const DONE = {
   askOk: 'อนุมัติยอดเพิ่มแล้ว', askNo: 'ไม่อนุมัติยอดเพิ่ม',
 };
 
-export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCopy, onVendor, onChanged }) {
-  const [data, setData] = useState(null);      // { po, log }
+export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCopy, onVendor, onReceipt, onChanged }) {
+  const [data, setData] = useState(null);      // { po, log, receipts }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [dialog, setDialog] = useState('');
@@ -50,7 +51,7 @@ export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCo
   };
 
   if (!data) return <div className="space-y-4"><Btn icon={ArrowLeft} onClick={onBack}>กลับ</Btn>{error ? <ErrorBox>{error}</ErrorBox> : <Loading />}</div>;
-  const { po, log } = data;
+  const { po, log, receipts } = data;
   const s = po.status;
   const act = (step, label, kind, extra) => <Btn kind={kind} busy={busy === step} disabled={Boolean(busy)} onClick={() => (ASK[step] ? setDialog(step) : run(step))} {...extra}>{label}</Btn>;
 
@@ -78,12 +79,31 @@ export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCo
         <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white max-w-[820px]"><PoPaper ref={paper} po={po} setting={setting} /></div>
         <div className="space-y-4 min-w-0">
           {hasAsk(po) && <AskCard po={po} canApprove={canApprove} act={act} />}
+          {ORDERED.includes(s) && <ReceivedCard po={po} receipts={receipts} onReceipt={onReceipt} />}
           <Card className="p-4"><LinkBtn className="text-sm" onClick={() => onVendor(po.vendorId)}>ดูประวัติ {po.vendor.name}</LinkBtn></Card>
           <Card className="p-4 space-y-3"><h3 className="font-bold text-slate-800">ประวัติของใบนี้</h3><Timeline log={log} /></Card>
         </div>
       </div>
       {dialog && <StepDialog cfg={ASK[dialog]} po={po} busy={Boolean(busy)} onClose={() => setDialog('')} onOk={(note) => run(dialog, note)} />}
     </div>
+  );
+}
+
+function ReceivedCard({ po, receipts, onReceipt }) {
+  const pct = receivedPct(po);
+  return (
+    <Card className="p-4 space-y-3">
+      <div className="flex justify-between"><h3 className="font-bold text-slate-800">การรับของ</h3><span className="tabular-nums">{pct}%</span></div>
+      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
+      {po.lines.map((l) => (
+        <div key={l.key} className="flex justify-between gap-3 text-sm"><span className="min-w-0 break-words">{l.name}</span>
+          <span className={`whitespace-nowrap tabular-nums ${l.got < needQty(l) ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyText(l.got)}/{qtyText(needQty(l))} {l.unit}</span></div>
+      ))}
+      {receipts.map((g) => (
+        <LinkBtn key={g.id} className={`block text-sm ${g.status === 'void' ? 'line-through opacity-60' : ''}`} onClick={() => onReceipt(g.id)}>{g.no} รับ {dateLabel(g.date)}{g.status === 'check' ? ' · รอตรวจ' : ''}</LinkBtn>
+      ))}
+      {OPEN.includes(po.status) && <p className="text-xs text-slate-500">สโตร์เห็นใบนี้แล้ว และเป็นฝั่งที่กดรับของ</p>}
+    </Card>
   );
 }
 

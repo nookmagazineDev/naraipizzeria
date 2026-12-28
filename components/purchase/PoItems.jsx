@@ -8,7 +8,7 @@ import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, Timeline, getPurch
 const PAGE = 100;
 
 /* รหัสสินค้า — รหัส/ชื่อ/หน่วยมาจาก QC/RD › วัตถุดิบ หน้านี้ตั้งว่าซื้อจากบริษัทไหน หน่วยอะไร ราคาเท่าไร */
-export default function PoItems({ items, sources, vendors, onOpenPo, onChanged }) {
+export default function PoItems({ items, sources, vendors, onOpenPo, onOpenReceipt, onChanged }) {
   const [search, setSearch] = useState('');
   const [group, setGroup] = useState('');
   const [vendor, setVendor] = useState('');
@@ -73,19 +73,19 @@ export default function PoItems({ items, sources, vendors, onOpenPo, onChanged }
         {!list.length && <p className="p-10 text-center text-sm text-slate-400">ไม่พบรหัสสินค้าตามเงื่อนไขนี้</p>}
         {list.length > limit && <div className="p-3 text-center border-t border-slate-50"><Btn onClick={() => setLimit(limit + PAGE)}>แสดงเพิ่ม (เหลือ {(list.length - limit).toLocaleString()})</Btn></div>}
       </Card>
-      {open && <ItemDialog item={open} sources={byItem.get(open.key) || []} vendors={vendors} onOpenPo={onOpenPo}
+      {open && <ItemDialog item={open} sources={byItem.get(open.key) || []} vendors={vendors} onOpenPo={onOpenPo} onOpenReceipt={onOpenReceipt}
         onClose={() => setOpen(null)} onSaved={() => { setOpen(null); onChanged(); }} />}
     </div>
   );
 }
 
-function ItemDialog({ item, sources, vendors, onOpenPo, onClose, onSaved }) {
+function ItemDialog({ item, sources, vendors, onOpenPo, onOpenReceipt, onClose, onSaved }) {
   const [seen] = useState(() => sourcesSig(sources));     // ชุดที่เห็นตอนเปิด — เซิร์ฟเวอร์ใช้จับว่ามีคนแก้ตัดหน้าไหม
   const [rows, setRows] = useState(sources);
-  const [info, setInfo] = useState(null);                 // { history, log }
+  const [info, setInfo] = useState(null);                 // { history, received, log }
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  useEffect(() => { getPurchase({ view: 'item', code: item.code }).then(setInfo).catch((err) => { setInfo({ history: [], log: [] }); setError(err.message); }); }, [item.code]);
+  useEffect(() => { getPurchase({ view: 'item', code: item.code }).then(setInfo).catch((err) => { setInfo({ history: [], received: [], log: [] }); setError(err.message); }); }, [item.code]);
 
   const vendorOf = (id) => vendors.find((v) => v.id === id);
   const set = (i, patch) => setRows(rows.map((r, n) => (n === i ? { ...r, ...patch } : r)));
@@ -146,6 +146,18 @@ function ItemDialog({ item, sources, vendors, onOpenPo, onClose, onSaved }) {
               </tbody></table>
             ) : <p className="text-sm text-slate-400">ยังไม่เคยสั่งซื้อ</p>}
           </div>
+          {info.received.length > 0 && (
+            <div>
+              <h3 className="font-bold text-sm text-slate-800 mb-2">ประวัติรับของ</h3>
+              <table className="text-sm"><tbody className="divide-y divide-slate-50">
+                {info.received.map((h) => (
+                  <tr key={h.id}><td className="py-2 pr-3 align-top whitespace-nowrap">{dateLabel(h.date)}<LinkBtn className="block text-xs" onClick={() => onOpenReceipt(h.id)}>{h.no}</LinkBtn></td>
+                    <td className="py-2 pr-3 align-top">{h.vendor}{h.kind === 'direct' && <div className="text-xs text-slate-400">ไม่มีใบ PO</div>}</td>
+                    <td className="py-2 pr-3 align-top text-right whitespace-nowrap">{qtyText(h.qty)} {h.unit}</td><td className="py-2 align-top text-right whitespace-nowrap tabular-nums">{h.price ? priceText(h.price) : '-'}</td></tr>
+                ))}
+              </tbody></table>
+            </div>
+          )}
           {info.log.length > 0 && <div><h3 className="font-bold text-sm text-slate-800 mb-3">บันทึกการแก้ไข</h3><Timeline log={info.log} /></div>}
         </>
       )}

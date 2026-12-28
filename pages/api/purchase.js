@@ -1,8 +1,8 @@
 // ใบสั่งซื้อ PO · บริษัทผู้ขาย · ราคาซื้อของแต่ละรหัส (InventoryNarai.dbo.po_*)
 //
-//   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code=
+//   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code= | receipts&from=&to= | receipt&id=
 //   POST /api/purchase  { action, ... }
-//        savePo · stepPo · savePoVendor · savePoItemSources · savePoSetting
+//        savePo · stepPo · savePoVendor · savePoItemSources · savePoSetting · checkReceipt
 //
 // ทางไปถึงฐาน: ต่อ SQL ตรงก่อน ไม่ติดถอยไป host API /sheets/* (lib/sheetsSource.js)
 // สิทธิ์: ทุกอย่างต้องมีเมนู purchaseOrder · อนุมัติ (ใบ / ยอดที่สโตร์ขอเพิ่ม) ต้องมี approvePo เพิ่ม
@@ -12,7 +12,7 @@ import { hasPerm } from '../../lib/permissions';
 
 export const config = { maxDuration: 60 };
 
-const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'savePoItemSources', 'savePoSetting'];
+const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'savePoItemSources', 'savePoSetting', 'checkReceipt'];
 const APPROVE_STEPS = ['approve', 'askOk', 'askNo'];
 
 function hintOf(message) {

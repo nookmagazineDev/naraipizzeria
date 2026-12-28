@@ -1,6 +1,6 @@
 import React from 'react';
 import { dateLabel } from '../../lib/thaiDate';
-import { hasAdjusted, hasAsk } from '../../lib/purchaseCalc.mjs';
+import { hasAdjusted, hasAsk, receivedPct } from '../../lib/purchaseCalc.mjs';
 import { DueText, LinkBtn, StatusPill, money } from './ui';
 
 /* ตารางใบสั่งซื้อ — ใช้ทั้งหน้ารายการใบและหน้าประวัติของบริษัท */
@@ -24,7 +24,7 @@ export default function PoTable({ orders, hideVendor = false, onOpen, empty }) {
             <td className="px-4 py-3 align-top hidden lg:table-cell">{p.shipTo}</td>
             <td className="px-4 py-3 align-top whitespace-nowrap hidden sm:table-cell"><DueText po={p} /></td>
             <td className="px-4 py-3 align-top text-right tabular-nums"><b>{money(p.total)}</b></td>
-            <td className="px-4 py-3 align-top"><StatusPill po={p} />
+            <td className="px-4 py-3 align-top"><StatusPill po={p} />{p.status === 'partial' && <div className="text-xs text-slate-500 mt-1">รับแล้ว {receivedPct(p)}%</div>}
               {hasAsk(p) ? <div className="text-xs text-rose-600 mt-1">สโตร์ขอเพิ่มยอด</div> : hasAdjusted(p) && <div className="text-xs text-cyan-700 mt-1">สโตร์แก้ยอด</div>}</td>
           </tr>
         ))}
