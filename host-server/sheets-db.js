@@ -32,12 +32,15 @@
 //    GET  /sheets/scan-edit?start=&end=    เวลาสแกนนิ้วที่แก้ด้วยมือ (แถวล่าสุดของแต่ละช่อง)
 //    GET  /sheets/scan-edit-history?date=&emp=   ประวัติการแก้ของคนหนึ่งในวันหนึ่ง
 //    GET  /sheets/chicken-plan-setting?outlet=   ค่าตั้งแพลนเตรียมข้าวมันไก่ (dbo.chicken_plan_setting)
+//    GET  /sheets/purchase?view=...         ใบสั่งซื้อ PO/บริษัทผู้ขาย/ราคาซื้อ (dbo.po_*) — ต้องมี x-api-key แม้แค่อ่าน
 //    POST /sheets/save   { action, ... }   เขียน (ต้องมี header x-api-key)
 //                                          action: saveOtherExpense · bulkImport ·
 //                                          deleteExpenseByMonth · saveEmployee · saveScanEdit ·
 //                                          saveBranch · deleteBranch · setUniformRequestStatus ·
 //                                          saveChickenPlanSettings · savePlanItems · deletePlanItem ·
-//                                          createPlanItemTable · savePlanDone · removePlanDone
+//                                          createPlanItemTable · savePlanDone · removePlanDone ·
+//                                          savePo · stepPo · setPoStoreQty · savePoVendor ·
+//                                          savePoItemSources · savePoSetting
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์
 //     แล้วตั้งค่าเดียวกันบน Vercel — ไม่ตั้ง = ปิดการเขียนไว้ (อ่านได้อย่างเดียว)
@@ -47,7 +50,7 @@
 //  ไม่ต้องต่อซ้ำสองครั้ง และไม่ต้องตั้ง env ชุดที่สองให้สับสน
 // ════════════════════════════════════════════════════════════
 const express = require('express');
-const { q } = require('./qcrd-db');
+const { q, withTx } = require('./qcrd-db');
 const { humlaiQuery } = require('./humlai-db'); // ยอดนับสต๊อกของสาขา HumLai (lib/humlaiStockSql.mjs)
 
 // ตรรกะทั้งหมด (คิดจำนวน/ผลรวมค่าใช้จ่าย, คัดยอดปิดรอบล่าสุด, แก้เฉพาะฟิลด์ที่ส่งมา)
@@ -169,6 +172,17 @@ function getPlanDone() {
       .catch(err => { planDonePromise = null; throw err; });
   }
   return planDonePromise;
+}
+
+// ใบสั่งซื้อ PO · บริษัทผู้ขาย · ราคาซื้อ (dbo.po_*) — หน้า จัดซื้อ › ใบสั่งซื้อ (PO) ดู lib/purchaseSql.mjs
+let purchasePromise = null;
+function getPurchase() {
+  if (!purchasePromise) {
+    purchasePromise = import('../lib/purchaseSql.mjs')
+      .then(m => m.createPurchase({ q, withTx }))
+      .catch(err => { purchasePromise = null; throw err; });
+  }
+  return purchasePromise;
 }
 
 // ทะเบียนไอเทมหมวดแพลน (dbo.plan_item) — หน้า จัดซื้อ › แพลนสินค้า ดู lib/planItemSql.mjs
@@ -324,7 +338,7 @@ function mountSheets(app) {
   app.get('/sheets/chicken-plan-setting', (req, res) =>
     send(res, getChickenPlan().then(c => c.readChickenPlanSettings({ outlet: str(req.query.outlet) })), 'readChickenPlanSettings'));
 
-  app.post('/sheets/save', express.json({ limit: '2mb' }), (req, res) => {
+  const needKey = (req, res, next) => {
     if (!WRITE_KEY) {
       return res.status(503).json({
         status: 'error',
@@ -334,13 +348,22 @@ function mountSheets(app) {
     if (str(req.get('x-api-key')) !== WRITE_KEY) {
       return res.status(401).json({ status: 'error', message: 'x-api-key ไม่ถูกต้อง' });
     }
+    return next();
+  };
+
+  // ใบสั่งซื้อ PO — มีราคาซื้อและบัญชีธนาคารของผู้ขาย จึงต้องมีกุญแจแม้แค่อ่าน (เส้นอ่านอื่นเปิดลอย)
+  app.get('/sheets/purchase', needKey, (req, res) =>
+    send(res, getPurchase().then(c => c.readPurchase(req.query)), 'readPurchase'));
+
+  app.post('/sheets/save', needKey, express.json({ limit: '2mb' }), (req, res) => {
     const body = req.body || {};
     const action = str(body.action);
-    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems(), getPlanDone()])
-      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems, planDone]) => {
+    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems(), getPlanDone(), getPurchase()])
+      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems, planDone, purchase]) => {
       const fn = core.actions[action] || scanEdits.actions[action]
         || branches.actions[action] || branchUsers.actions[action] || uniform.actions[action]
-        || chickenPlan.actions[action] || planItems.actions[action] || planDone.actions[action];
+        || chickenPlan.actions[action] || planItems.actions[action] || planDone.actions[action]
+        || purchase.actions[action];
       if (!fn) throw Object.assign(new Error(`unknown action: ${action}`), { badRequest: true });
       return fn(body);
     }), action);
