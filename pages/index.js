@@ -76,6 +76,7 @@ import QcRdPrepWaste from '../components/QcRdPrepWaste';
 import AiNarai from '../components/AiNarai';
 import PlanList from '../components/PlanList';
 import BranchRequisition from '../components/BranchRequisition';
+import PurchaseOrder from '../components/PurchaseOrder';
 import Franchise from '../components/Franchise';
 import LoginPage from '../components/LoginPage';
 import UserList from '../components/UserList';
@@ -759,7 +760,7 @@ const MENU_ICONS = {
   employeeList: Users, attendance: Fingerprint, salaryReport: Wallet, uniformReport: ShoppingBag, branchList: Building2,
   branchUsers: KeyRound,
   qcrdMenu: FileText, qcrdItems: PackageSearch, qcrdProduction: BarChart3, qcrdPrepWaste: Trash2, qcrdChickenPlan: ChefHat, qcrdOrderWeb: Truck,
-  planList: ClipboardList, branchRequisition: PackageOpen,
+  planList: ClipboardList, branchRequisition: PackageOpen, purchaseOrder: FileText,
   fcDashboard: LayoutDashboard, fcReport: FileText, fcDaily: Receipt,
   fcSales: TrendingUp, fcDetail: Layers, fcExpense: DollarSign,
   userList: UserCog,
@@ -2928,6 +2929,7 @@ export default function App() {
                 {activeTab === 'qcrdChickenPlan' && <ChefHat size={20} className="text-amber-600" />}
                 {activeTab === 'planList' && <ShoppingBag size={20} className="text-amber-600" />}
                 {activeTab === 'branchRequisition' && <PackageOpen size={20} className="text-amber-600" />}
+                {activeTab === 'purchaseOrder' && <FileText size={20} className="text-amber-600" />}
                 {activeTab === 'fcDashboard' && <LayoutDashboard size={20} className="text-emerald-600" />}
                 {activeTab === 'fcReport' && <FileText size={20} className="text-emerald-600" />}
                 {activeTab === 'fcDaily' && <Receipt size={20} className="text-emerald-600" />}
@@ -2964,6 +2966,7 @@ export default function App() {
                   : activeTab === 'qcrdChickenPlan' ? 'QC/RD — แพลนเตรียมข้าวมันไก่'
                   : activeTab === 'planList' ? 'จัดซื้อ — แพลนสินค้า'
                   : activeTab === 'branchRequisition' ? 'จัดซื้อ — เบิกของสาขา'
+                  : activeTab === 'purchaseOrder' ? 'จัดซื้อ — ใบสั่งซื้อ (PO)'
                   : activeTab === 'userList' ? 'จัดการผู้ใช้และสิทธิ์'
                   : FRANCHISE_TABS.includes(activeTab) ? FRANCHISE_TITLES[activeTab]
                   : activeTab === 'aiNarai' ? '✨ AI NARAI'
@@ -3083,6 +3086,9 @@ export default function App() {
 
             {/* จัดซื้อ: เบิกของสาขา จากชีท ใบเบิก + data */}
             {activeTab === 'branchRequisition' && <BranchRequisition />}
+
+            {/* จัดซื้อ: ใบสั่งซื้อ PO · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย (dbo.po_* ผ่าน /api/purchase) */}
+            {activeTab === 'purchaseOrder' && <PurchaseOrder me={authUser} />}
 
             {/* ระบบ: จัดการผู้ใช้และสิทธิ์เมนู (InventoryNarai.dbo.app_user ผ่าน /api/users) */}
             {activeTab === 'userList' && <UserList me={authUser} />}

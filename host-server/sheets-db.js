@@ -32,12 +32,17 @@
 //    GET  /sheets/scan-edit?start=&end=    เวลาสแกนนิ้วที่แก้ด้วยมือ (แถวล่าสุดของแต่ละช่อง)
 //    GET  /sheets/scan-edit-history?date=&emp=   ประวัติการแก้ของคนหนึ่งในวันหนึ่ง
 //    GET  /sheets/chicken-plan-setting?outlet=   ค่าตั้งแพลนเตรียมข้าวมันไก่ (dbo.chicken_plan_setting)
+//    GET  /sheets/purchase?view=...         ใบสั่งซื้อ PO/บริษัทผู้ขาย/ราคาซื้อ (dbo.po_*) — ต้องมี x-api-key แม้แค่อ่าน
+//    GET  /sheets/store-po?view=...         ใบ PO ที่อนุมัติแล้ว/ใบรับของ ให้เว็บสโตร์ (narai-storefct) — กุญแจ x-store-key
+//    POST /sheets/store-po { action, ... }  saveReceipt · voidReceipt · setPoStoreQty (กุญแจเดียวกัน ทำได้แค่สามอย่างนี้)
 //    POST /sheets/save   { action, ... }   เขียน (ต้องมี header x-api-key)
 //                                          action: saveOtherExpense · bulkImport ·
 //                                          deleteExpenseByMonth · saveEmployee · saveScanEdit ·
 //                                          saveBranch · deleteBranch · setUniformRequestStatus ·
 //                                          saveChickenPlanSettings · savePlanItems · deletePlanItem ·
-//                                          createPlanItemTable · savePlanDone · removePlanDone
+//                                          createPlanItemTable · savePlanDone · removePlanDone ·
+//                                          savePo · stepPo · savePoVendor ·
+//                                          savePoItemSources · savePoSetting · checkReceipt
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์
 //     แล้วตั้งค่าเดียวกันบน Vercel — ไม่ตั้ง = ปิดการเขียนไว้ (อ่านได้อย่างเดียว)
@@ -46,8 +51,11 @@
 //  ใช้ pool ตัวเดียวกับ /qcrd/* (require('./qcrd-db')) เพราะเป็นฐานเดียวกันเป๊ะ
 //  ไม่ต้องต่อซ้ำสองครั้ง และไม่ต้องตั้ง env ชุดที่สองให้สับสน
 // ════════════════════════════════════════════════════════════
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
-const { q } = require('./qcrd-db');
+const { q, withTx } = require('./qcrd-db');
 const { humlaiQuery } = require('./humlai-db'); // ยอดนับสต๊อกของสาขา HumLai (lib/humlaiStockSql.mjs)
 
 // ตรรกะทั้งหมด (คิดจำนวน/ผลรวมค่าใช้จ่าย, คัดยอดปิดรอบล่าสุด, แก้เฉพาะฟิลด์ที่ส่งมา)
@@ -170,6 +178,41 @@ function getPlanDone() {
   }
   return planDonePromise;
 }
+
+// ใบสั่งซื้อ PO · บริษัทผู้ขาย · ราคาซื้อ (dbo.po_*) — หน้า จัดซื้อ › ใบสั่งซื้อ (PO) ดู lib/purchaseSql.mjs
+let purchasePromise = null;
+function getPurchase() {
+  if (!purchasePromise) {
+    purchasePromise = import('../lib/purchaseSql.mjs')
+      .then(m => m.createPurchase({ q, withTx }))
+      .catch(err => { purchasePromise = null; throw err; });
+  }
+  return purchasePromise;
+}
+
+/**
+ * กุญแจของเว็บสโตร์ — แยกจาก SHEETS_WRITE_KEY เพราะตัวนั้นแก้ได้ทุกอย่างรวมทั้งอนุมัติใบ PO
+ * env STORE_PO_KEY ถ้าตั้งไว้ · ไม่ตั้ง = สุ่มให้ครั้งเดียวแล้วเก็บในไฟล์ store-po.key ข้างไฟล์นี้ (ไม่ขึ้น git)
+ * เอาค่าในไฟล์นั้นไปใส่ STORE_PO_KEY ใน .env ของ narai-storefct
+ */
+function storePoKey() {
+  if (str(process.env.STORE_PO_KEY)) return str(process.env.STORE_PO_KEY);
+  const file = path.join(__dirname, 'store-po.key');
+  try {
+    if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
+    const key = crypto.randomBytes(24).toString('hex');
+    fs.writeFileSync(file, `${key}\n`, { mode: 0o600 });
+    console.log(`🔑 สร้างกุญแจให้เว็บสโตร์แล้วที่ ${file} — คัดลอกไปใส่ STORE_PO_KEY ใน .env ของ narai-storefct`);
+    return key;
+  } catch (err) {
+    console.error('store-po: อ่าน/สร้างไฟล์กุญแจไม่ได้:', err.message);
+    return '';
+  }
+}
+const sameKey = (a, b) => {
+  const h = (v) => crypto.createHash('sha256').update(v).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+};
 
 // ทะเบียนไอเทมหมวดแพลน (dbo.plan_item) — หน้า จัดซื้อ › แพลนสินค้า ดู lib/planItemSql.mjs
 let planItemPromise = null;
@@ -324,7 +367,7 @@ function mountSheets(app) {
   app.get('/sheets/chicken-plan-setting', (req, res) =>
     send(res, getChickenPlan().then(c => c.readChickenPlanSettings({ outlet: str(req.query.outlet) })), 'readChickenPlanSettings'));
 
-  app.post('/sheets/save', express.json({ limit: '2mb' }), (req, res) => {
+  const needKey = (req, res, next) => {
     if (!WRITE_KEY) {
       return res.status(503).json({
         status: 'error',
@@ -334,13 +377,42 @@ function mountSheets(app) {
     if (str(req.get('x-api-key')) !== WRITE_KEY) {
       return res.status(401).json({ status: 'error', message: 'x-api-key ไม่ถูกต้อง' });
     }
+    return next();
+  };
+
+  // ใบสั่งซื้อ PO — มีราคาซื้อและบัญชีธนาคารของผู้ขาย จึงต้องมีกุญแจแม้แค่อ่าน (เส้นอ่านอื่นเปิดลอย)
+  app.get('/sheets/purchase', needKey, (req, res) =>
+    send(res, getPurchase().then(c => c.readPurchase(req.query)), 'readPurchase'));
+
+  // เว็บสโตร์: ดูใบ PO ที่อนุมัติแล้ว รับของ ยกเลิกใบรับ และแก้ยอดในช่องของสโตร์
+  const STORE_KEY = storePoKey();
+  const needStoreKey = (req, res, next) => {
+    if (!STORE_KEY) return res.status(503).json({ status: 'error', message: 'เครื่องออฟฟิศยังไม่มีกุญแจของเว็บสโตร์ — ตั้ง env STORE_PO_KEY ให้ NaraiAPI' });
+    if (!sameKey(str(req.get('x-store-key')), STORE_KEY)) return res.status(401).json({ status: 'error', message: 'STORE_PO_KEY ของเว็บสโตร์ไม่ตรงกับเครื่องออฟฟิศ' });
+    return next();
+  };
+  app.get('/sheets/store-po', needStoreKey, (req, res) =>
+    send(res, getPurchase().then(c => c.readStorePo(req.query)), 'readStorePo'));
+  app.post('/sheets/store-po', needStoreKey, express.json({ limit: '1mb' }), (req, res) => {
     const body = req.body || {};
     const action = str(body.action);
-    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems(), getPlanDone()])
-      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems, planDone]) => {
+    return send(res, getPurchase().then((c) => {
+      if (!Object.prototype.hasOwnProperty.call(c.storeActions, action)) {
+        throw Object.assign(new Error(`unknown action: ${action}`), { badRequest: true });
+      }
+      return c.storeActions[action](body);
+    }), `store ${action}`);
+  });
+
+  app.post('/sheets/save', needKey, express.json({ limit: '2mb' }), (req, res) => {
+    const body = req.body || {};
+    const action = str(body.action);
+    return send(res, Promise.all([getCore(), getScanEdits(), getBranches(), getBranchUsers(), getUniform(), getChickenPlan(), getPlanItems(), getPlanDone(), getPurchase()])
+      .then(([core, scanEdits, branches, branchUsers, uniform, chickenPlan, planItems, planDone, purchase]) => {
       const fn = core.actions[action] || scanEdits.actions[action]
         || branches.actions[action] || branchUsers.actions[action] || uniform.actions[action]
-        || chickenPlan.actions[action] || planItems.actions[action] || planDone.actions[action];
+        || chickenPlan.actions[action] || planItems.actions[action] || planDone.actions[action]
+        || purchase.actions[action];
       if (!fn) throw Object.assign(new Error(`unknown action: ${action}`), { badRequest: true });
       return fn(body);
     }), action);

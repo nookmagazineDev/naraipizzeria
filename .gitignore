@@ -11,6 +11,8 @@ node_modules/
 
 # env files (รวมไฟล์รหัสฐานของเครื่องโฮสต์ — ห้ามขึ้น git เด็ดขาด)
 db.env.ps1
+# กุญแจของเว็บสโตร์ที่ host-server สุ่มให้เอง (host-server/sheets-db.js)
+store-po.key
 .env
 .env.local
 .env.development.local
