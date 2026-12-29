@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { dateLabel } from '../../lib/thaiDate';
 import { sourcesSig, toNum } from '../../lib/purchaseCalc.mjs';
 import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, Timeline, getPurchase, inputCls, postPurchase, priceText, qtyText } from './ui';
+import VendorPicker from './VendorPicker';
 
 const PAGE = 100;
 
@@ -20,6 +21,7 @@ export default function PoItems({ items, sources, vendors, onOpenPo, onOpenRecei
     for (const s of sources) { if (!m.has(s.key)) m.set(s.key, []); m.get(s.key).push(s); }
     return m;
   }, [sources]);
+  const withPrice = useMemo(() => { const ids = new Set(sources.map((s) => s.vendorId)); return vendors.filter((v) => ids.has(v.id)); }, [vendors, sources]);
   const vendorName = useMemo(() => new Map(vendors.map((v) => [v.id, v.name])), [vendors]);
   const groups = useMemo(() => [...new Set(items.map((i) => i.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th')), [items]);
   const list = useMemo(() => {
@@ -45,7 +47,7 @@ export default function PoItems({ items, sources, vendors, onOpenPo, onOpenRecei
         </select>
         <select className={`${inputCls} sm:!w-60`} aria-label="บริษัท" value={vendor} onChange={(e) => setVendor(e.target.value)}>
           <option value="">ทุกบริษัท</option><option value="-">ยังไม่ผูกบริษัท</option>
-          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          {withPrice.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
         </select>
       </div>
       <Card className="overflow-x-auto">
@@ -125,9 +127,7 @@ function ItemDialog({ item, sources, vendors, onOpenPo, onOpenReceipt, onClose, 
       {!rows.length && <p className="text-sm text-slate-500">ยังไม่ได้ผูกกับบริษัทไหน</p>}
       {free.length > 0 && (
         <Field label="ผูกกับบริษัทเพิ่ม">
-          <select className={inputCls} value="" onChange={(e) => setRows([...rows, { vendorId: Number(e.target.value), unit: item.unit, conv: 1, price: '', moq: 1, vcode: '', main: !rows.length }])}>
-            <option value="">เลือกบริษัท</option>{free.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>
+          <VendorPicker label="ผูกกับบริษัทเพิ่ม" vendors={free} value={null} onChange={(id) => setRows([...rows, { vendorId: id, unit: item.unit, conv: 1, price: '', moq: 1, vcode: '', main: !rows.length }])} />
         </Field>
       )}
       {!vendors.length && <p className="text-sm text-slate-500">ยังไม่มีบริษัท เพิ่มที่แท็บบริษัทผู้ขายก่อน</p>}

@@ -41,7 +41,7 @@
 //                                          saveBranch · deleteBranch · setUniformRequestStatus ·
 //                                          saveChickenPlanSettings · savePlanItems · deletePlanItem ·
 //                                          createPlanItemTable · savePlanDone · removePlanDone ·
-//                                          savePo · stepPo · savePoVendor ·
+//                                          savePo · stepPo · savePoVendor · importPoVendors ·
 //                                          savePoItemSources · savePoSetting · checkReceipt
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์

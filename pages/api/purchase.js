@@ -2,7 +2,7 @@
 //
 //   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code= | receipts&from=&to= | receipt&id= | stock | stockItem&code=
 //   POST /api/purchase  { action, ... }
-//        savePo · stepPo · savePoVendor · savePoItemSources · savePoSetting · checkReceipt
+//        savePo · stepPo · savePoVendor · importPoVendors · savePoItemSources · savePoSetting · checkReceipt
 //
 // ทางไปถึงฐาน: ต่อ SQL ตรงก่อน ไม่ติดถอยไป host API /sheets/* (lib/sheetsSource.js)
 // สิทธิ์: ทุกอย่างต้องมีเมนู purchaseOrder
@@ -12,7 +12,7 @@ import { hasPerm } from '../../lib/permissions';
 
 export const config = { maxDuration: 60 };
 
-const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'savePoItemSources', 'savePoSetting', 'checkReceipt'];
+const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'importPoVendors', 'savePoItemSources', 'savePoSetting', 'checkReceipt'];
 
 function hintOf(message) {
   if (/unknown action|ตอบไม่ใช่ JSON/i.test(message)) return 'ที่เครื่องออฟฟิศรัน update-api.bat ก่อน แล้วลองใหม่';
