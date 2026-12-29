@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Copy, Pencil, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { OPEN, ORDERED, isLate, needQty, receivedPct } from '../../lib/purchaseCalc.mjs';
+import { OPEN, ORDERED, calcStore, hasAdjusted, isLate, needQty, receivedPct } from '../../lib/purchaseCalc.mjs';
 import { dateLabel } from '../../lib/thaiDate';
 import PoSteps from './PoSteps';
-import PoPaper, { printPaper } from './PoPaper';
-import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, StatusPill, Timeline, getPurchase, inputCls, postPurchase, qtyText, todayIso } from './ui';
+import PoPaper, { PO_PRINT_CSS } from './PoPaper';
+import { printPaper } from './paper';
+import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, StatusPill, Timeline, getPurchase, inputCls, money, postPurchase, qtyText, todayIso } from './ui';
 
 /** ขั้นที่ต้องใส่เหตุผล (ฝั่งเซิร์ฟเวอร์บังคับซ้ำอีกชั้น) */
 const ASK = {
@@ -59,16 +60,16 @@ export default function PoDetail({ id, setting, onBack, onEdit, onCopy, onVendor
       <div className="flex flex-wrap gap-2">
         {s === 'draft' && act('open', 'เปิด PO', 'primary')}
         {['draft', 'approved'].includes(s) && <Btn icon={Pencil} disabled={Boolean(busy)} onClick={() => onEdit(po)}>แก้ไข</Btn>}
-        <Btn icon={Printer} onClick={() => printPaper(paper.current, `${po.no} ${po.vendor.name}`)}>พิมพ์ / บันทึก PDF</Btn>
+        <Btn icon={Printer} onClick={() => printPaper(paper.current, `${po.no} ${po.vendor.name}`, { css: PO_PRINT_CSS })}>พิมพ์ / บันทึก PDF</Btn>
         <Btn icon={Copy} onClick={() => onCopy(po)}>สั่งซ้ำ</Btn>
         {s === 'partial' && act('close', 'ปิดใบ ไม่รอของที่เหลือ')}
         {['draft', 'approved'].includes(s) && act('cancel', 'ยกเลิกใบ', 'danger')}
       </div>
       <ErrorBox>{error}</ErrorBox>
-      {ORDERED.includes(s) && <Card className="p-4 max-w-[820px]"><PoSteps po={po} /></Card>}
+      {ORDERED.includes(s) && <Card className="p-4 max-w-[796px]"><PoSteps po={po} /></Card>}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
-        <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white max-w-[820px]"><PoPaper ref={paper} po={po} setting={setting} /></div>
+        <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white max-w-[796px]"><PoPaper ref={paper} po={po} setting={setting} /></div>
         <div className="space-y-4 min-w-0">
           {ORDERED.includes(s) && <ReceivedCard po={po} receipts={receipts} onReceipt={onReceipt} />}
           <Card className="p-4"><LinkBtn className="text-sm" onClick={() => onVendor(po.vendorId)}>ดูประวัติ {po.vendor.name}</LinkBtn></Card>
@@ -90,6 +91,7 @@ function ReceivedCard({ po, receipts, onReceipt }) {
         <div key={l.key} className="flex justify-between gap-3 text-sm"><span className="min-w-0 break-words">{l.name}</span>
           <span className={`whitespace-nowrap tabular-nums ${l.got < needQty(l) ? 'text-rose-600' : 'text-emerald-700'}`}>{qtyText(l.got)}/{qtyText(needQty(l))} {l.unit}</span></div>
       ))}
+      {hasAdjusted(po) && <div className="flex justify-between gap-3 text-sm border-t border-slate-100 pt-3"><span>ยอดเงินตามที่สโตร์แก้</span><b className="tabular-nums">{money(calcStore(po).total)}</b></div>}
       {receipts.map((g) => (
         <LinkBtn key={g.id} className={`block text-sm ${g.status === 'void' ? 'line-through opacity-60' : ''}`} onClick={() => onReceipt(g.id)}>{g.no} รับ {dateLabel(g.date)}{g.status === 'check' ? ' · รอตรวจ' : ''}</LinkBtn>
       ))}

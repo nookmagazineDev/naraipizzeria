@@ -1,152 +1,157 @@
-import React, { forwardRef } from 'react';
-import { bahtText, calcPo, calcStore, hasAdjusted, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
-import { dateLabel } from '../../lib/thaiDate';
+import React, { forwardRef, useEffect, useRef, useState } from 'react';
+import { WAREHOUSE_NAME, bahtText, calcPo, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
 import { money, priceText, qtyText } from './ui';
 
 /*
- * ตัวใบสั่งซื้อที่ส่งให้ผู้ขาย — หน้าจอกับกระดาษใช้ element ชุดเดียวกัน
- * สไตล์อยู่ในไฟล์นี้ทั้งหมด (ไม่ใช้ Tailwind) เพราะตอนพิมพ์ยกไปวางในกรอบเปล่าที่ไม่มี CSS ของเว็บ
+ * ใบสั่งซื้อที่ส่งให้ผู้ขาย — จัดวางตามใบเดิมของโปรแกรมบัญชี (PO-69xxxxxxx)
+ * แบ่งหน้าเองทีละแผ่น A4 เพราะทุกหน้ามีหัวใบ ตารางเต็มความสูง และเลขหน้า ส่วนยอดรวมกับช่องเซ็นอยู่หน้าสุดท้าย
  */
-export const PAPER_CSS = `
-.po-paper{position:relative;min-width:560px;padding:32px 34px;background:#fff;color:#111;font:13px/1.5 'Noto Sans Thai',Inter,'Segoe UI',Tahoma,sans-serif;overflow-wrap:anywhere}
-.po-paper *{box-sizing:border-box}
-.po-paper h2{margin:0;font-size:21px;font-weight:700;line-height:1.3;text-align:right}
-.po-paper h3{margin:0;font-size:15.5px;font-weight:700}
-.po-paper .two{display:grid;grid-template-columns:1.35fr 1fr;gap:20px;padding:13px 0}
-.po-paper .hd{border-bottom:2px solid #111;padding-top:0}
-.po-paper dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0;align-content:start}
-.po-paper dt{color:#555}.po-paper dd{margin:0;text-align:right}
-.po-paper table{width:100%;border-collapse:collapse;font:inherit}
-.po-paper th{background:#eee;padding:6px 7px;font-size:12.5px;font-weight:600;border:1px solid #bbb;text-align:center;white-space:nowrap}
-.po-paper td{padding:6px 7px;border:1px solid #ccc;vertical-align:top}
-.po-paper tr{break-inside:avoid}
-.po-paper .r{text-align:right}.po-paper .c{text-align:center}.po-paper .n{white-space:nowrap}
-.po-paper .sq{background:#eaf5fc}
-.po-paper .keep{break-inside:avoid}
-.po-paper .sum{display:grid;grid-template-columns:1fr auto;gap:3px 12px;align-content:start}
-.po-paper .sum b{font-size:15.5px;border-top:1px solid #111;border-bottom:3px double #111;padding:3px 0}
-.po-paper .sig{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:26px;padding-top:56px;text-align:center}
-.po-paper .sig div{border-top:1px dotted #555;padding-top:5px}
-.po-paper .stamp{position:absolute;top:44%;left:50%;transform:translate(-50%,-50%) rotate(-16deg);font-size:52px;font-weight:700;color:#b91c1c;opacity:.17;border:5px solid;padding:0 24px;border-radius:12px;white-space:nowrap;pointer-events:none}
+const CSS = `
+.po-sheet{position:relative;width:794px;height:1120px;padding:26px 30px 24px;background:#fff;color:#000;font:14px/1.45 'Noto Sans Thai',Inter,'Segoe UI',Tahoma,sans-serif;display:flex;flex-direction:column;overflow:hidden;overflow-wrap:break-word}
+.po-sheet *{box-sizing:border-box}
+.po-sheet .pg{text-align:right;font-size:13px;height:20px}
+.po-sheet .top{display:flex;gap:10px;align-items:flex-start}
+.po-sheet .top img{width:136px;height:68px;object-fit:contain;flex:none;margin-top:2px}
+.po-sheet .us{flex:1;min-width:0;line-height:1.55}.po-sheet .us b{font-size:16px;font-weight:600;display:block}
+.po-sheet .ttl{width:208px;flex:none;margin-top:12px;border:1px solid #000;border-radius:8px;text-align:center;font-size:15px}
+.po-sheet .ttl div{padding:4px}.po-sheet .ttl div+div{border-top:1px solid #000;font-weight:700}
+.po-sheet .ship{display:flex;justify-content:space-between;gap:16px;padding:14px 8px 6px;align-items:flex-end}
+.po-sheet .ship span{padding-right:14px}
+.po-sheet .two{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:6px}
+.po-sheet .box{border:1px solid #000;border-radius:8px;padding:8px 12px;min-height:122px}
+.po-sheet .ven{display:grid;grid-template-columns:34px minmax(0,1fr);line-height:1.65}
+.po-sheet .ref{display:grid;grid-template-columns:86px minmax(0,1fr);align-items:center;gap:2px 0;line-height:1.2}
+.po-sheet .ref small{display:block;font-size:12px}
+.po-sheet .main{flex:1;min-height:0;margin-top:8px;border:1px solid #000;border-radius:8px;overflow:hidden;display:flex;flex-direction:column}
+.po-sheet .tb{flex:1;min-height:0}
+.po-sheet table{width:100%;height:100%;border-collapse:collapse;table-layout:fixed;font:inherit}
+.po-sheet th{font-weight:400;text-align:center;border-bottom:1px solid #000;padding:4px 1px;height:42px;line-height:1.25;white-space:nowrap}
+.po-sheet th small{display:block;font-size:12px}
+.po-sheet th+th,.po-sheet td+td{border-left:1px solid #000}
+.po-sheet td{padding:5px 6px 2px;vertical-align:top;height:1px}
+.po-sheet .fill td{height:auto;padding:0}
+.po-sheet .r{text-align:right}.po-sheet .c{text-align:center}
+.po-sheet .it{display:grid;grid-template-columns:86px minmax(0,1fr)}.po-sheet .it small{display:block;font-size:12px;color:#333}
+.po-sheet .sum{display:grid;grid-template-columns:57% 22% 21%;border-top:1px solid #000;min-height:142px}
+.po-sheet .sum>div{padding:8px 6px 8px 14px}.po-sheet .sum>div+div{border-left:1px solid #000;padding-left:10px}
+.po-sheet .sum>div+div{display:flex;flex-direction:column;justify-content:flex-end;gap:6px}
+.po-sheet .cnt{display:flex;gap:40px;margin-bottom:18px}
+.po-sheet .more{border-top:1px solid #000;padding:6px 14px;text-align:right}
+.po-sheet .sig{margin-top:6px;border:1px solid #000;border-radius:8px;height:132px;display:grid;grid-template-columns:repeat(3,1fr);gap:64px;align-items:end;padding:0 30px 16px;text-align:center}
+.po-sheet .sig div{border-top:1px solid #000;padding-top:4px}
+.po-sheet .stamp{position:absolute;top:46%;left:50%;transform:translate(-50%,-50%) rotate(-16deg);font-size:56px;font-weight:700;color:#b91c1c;opacity:.17;border:5px solid;padding:0 24px;border-radius:12px;white-space:nowrap}
 `;
+/** ส่งให้ printPaper — แต่ละแผ่นมีขอบในตัวแล้ว · สูง 296.5mm กันปัดเศษจนมีหน้าว่างแถมมา */
+export const PO_PRINT_CSS = '@page{size:A4 portrait;margin:0} .po-sheet{width:210mm!important;height:296.5mm!important;break-after:page}.po-sheet:last-child{break-after:auto}';
 const STAMP = { draft: 'ฉบับร่าง', cancelled: 'ยกเลิก' };
 
-const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
+const dmy = (iso) => String(iso || '').split('-').reverse().join('/');
+/** จำนวนตัวอักษรที่กินความกว้างจริง — สระบน/ล่างและวรรณยุกต์ไทยไม่กิน */
+const width = (s) => String(s).replace(/[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/g, '').length;
+const rowsOf = (text, perRow) => Math.max(1, Math.ceil(width(text) / perRow));
+
+// ความสูงของตาราง (px) ที่ใส่รายการได้ต่อแผ่น — หน้าสุดท้ายเสียที่ให้ยอดรวมกับช่องเซ็น
+const LINE = 20.5;
+const lineHeight = (l) => 8 + LINE * rowsOf(l.name, 36) + 17 * (Number(toNum(l.conv) !== 1) + Number(Boolean(l.vcode)));
+function paginate(po, setting) {
   const v = po.vendor || {};
-  const c = calcPo(po);
-  const lineDisc = po.lines.some((l) => toNum(l.disc));
-  const store = hasAdjusted(po);
+  // ชื่อ/ที่อยู่ยาวดันตารางให้เตี้ยลง
+  const head = 23 * Math.max(0, rowsOf(`${v.name} ${v.branch}`, 52) + rowsOf(v.address || '', 52) - 3) + 22 * Math.max(0, rowsOf(setting.address || '', 52) - 2);
+  const foot = 21 * Math.max(0, rowsOf(po.note || '', 48) + (setting.terms ? rowsOf(setting.terms, 52) : 0) - 1);
+  const full = 750 - head; const last = 480 - head - foot;
+  const pages = [[]]; let used = 0;
+  po.lines.forEach((l, i) => {
+    const h = lineHeight(l);
+    if (used + h > full && pages[pages.length - 1].length) { pages.push([]); used = 0; }
+    pages[pages.length - 1].push({ l, no: i + 1 }); used += h;
+  });
+  if (used > last) {      // ยอดรวมลงหน้านี้ไม่พอ — ยกรายการท้าย ๆ ไปหน้าใหม่ด้วย จะได้ไม่มีหน้าที่มีแต่ยอดรวม
+    const cur = pages[pages.length - 1]; const next = [];
+    while (used > last && cur.length > 1) { const x = cur.pop(); next.unshift(x); used -= lineHeight(x.l); if (next.length >= 3 && used <= full) break; }
+    if (next.length) pages.push(next);
+  }
+  return pages;
+}
+
+const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
+  // จอแคบกว่าแผ่นกระดาษ = ย่อให้พอดี แต่ไม่ต่ำกว่า 70% (เล็กกว่านั้นอ่านไม่ออก เลื่อนข้างดูแทน)
+  const box = useRef(null);
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setZoom(Math.min(1, Math.max(0.7, e.contentRect.width / 794))));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
+  const pages = paginate(po, setting);
   return (
-    <div ref={ref}>
-      <style dangerouslySetInnerHTML={{ __html: PAPER_CSS }} />
-      <div className="po-paper" data-no-table-enhance>
-        {STAMP[po.status] && <div className="stamp">{STAMP[po.status]}</div>}
-        <div className="two hd">
-          <div>
-            <h3>{setting.name}</h3>
-            {setting.address && <div>{setting.address}</div>}
-            {setting.taxId && <div>เลขประจำตัวผู้เสียภาษี {setting.taxId}</div>}
-            {setting.phone && <div>โทร {setting.phone}</div>}
-          </div>
-          <div><h2>ใบสั่งซื้อ</h2><div className="r">Purchase Order</div></div>
-        </div>
-        <div className="two">
-          <div>
-            <b>ผู้ขาย</b>
-            {v.name ? (
-              <>
-                <div><b>{v.name}</b>{v.branch ? ` (${v.branch})` : ''}</div>
-                {v.address && <div>{v.address}</div>}
-                {v.taxId && <div>เลขประจำตัวผู้เสียภาษี {v.taxId}</div>}
-                {(v.contact || v.phone) && <div>ติดต่อ {[v.contact, v.phone].filter(Boolean).join(' โทร ')}</div>}
-              </>
-            ) : <div>ยังไม่ได้เลือกบริษัท</div>}
-          </div>
-          <dl>
-            <dt>เลขที่</dt><dd><b>{po.no || 'ออกให้ตอนบันทึก'}</b>{po.rev ? ` แก้ไขครั้งที่ ${po.rev}` : ''}</dd>
-            <dt>วันที่</dt><dd>{dateLabel(po.date)}</dd>
-            <dt>กำหนดส่ง</dt><dd>{dateLabel(po.due)}</dd>
-            <dt>ส่งที่</dt><dd>{po.shipTo}</dd>
-            <dt>เครดิต</dt><dd>{toNum(po.creditDays) ? `${qtyText(po.creditDays)} วัน` : 'เงินสด'}</dd>
-          </dl>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>#</th><th>รหัส</th><th>รายการ</th><th>{store ? 'ออฟฟิศสั่ง' : 'จำนวน'}</th>{store && <th>สโตร์แก้</th>}
-              <th>หน่วย</th><th>ราคา</th>{lineDisc && <th>ส่วนลด</th>}<th>รวม</th>
-            </tr>
-          </thead>
-          <tbody>
-            {po.lines.map((l, i) => (
-              <tr key={l.key}>
-                <td className="c">{i + 1}</td>
-                <td className="n">{l.code}{l.vcode && <div>{l.vcode}</div>}</td>
-                <td>{l.name}{toNum(l.conv) !== 1 && <div>1 {l.unit} = {qtyText(l.conv)} {l.stockUnit}</div>}</td>
-                <td className="r n">{qtyText(l.qty)}</td>
-                {store && (
-                  <td className="r sq">{isAdjusted(l) ? <b>{qtyText(l.storeQty)}</b> : '-'}</td>
-                )}
-                <td className="c">{l.unit}</td>
-                <td className="r n">{priceText(l.price)}</td>
-                {lineDisc && <td className="r n">{toNum(l.disc) ? money(l.disc) : ''}</td>}
-                <td className="r n">{money(lineAmount(l))}</td>
-              </tr>
-            ))}
-            {!po.lines.length && <tr><td colSpan={9} className="c">ยังไม่มีรายการ</td></tr>}
-          </tbody>
-        </table>
-        <div className="keep">
-          <div className="two">
-            <div>
-              <div>({bahtText(c.total)})</div>
-              {po.note && <div><b>หมายเหตุ</b> {po.note}</div>}
-              {setting.terms && <div>{setting.terms}</div>}
-            </div>
-            <div className="sum">
-              <span>รวมเงิน</span><span className="r">{money(c.sub)}</span>
-              {toNum(po.disc) > 0 && <><span>ส่วนลดท้ายใบ</span><span className="r">{money(po.disc)}</span></>}
-              {po.vat !== 'none' && (
-                <><span>มูลค่าก่อน VAT</span><span className="r">{money(c.base)}</span><span>VAT 7%</span><span className="r">{money(c.vat)}</span></>
-              )}
-              <b>ยอดสุทธิ</b><b className="r">{money(c.total)}</b>
-              {hasAdjusted(po) && <><span>ยอดตามที่สโตร์แก้</span><span className="r">{money(calcStore(po).total)}</span></>}
-            </div>
-          </div>
-          <div className="sig">
-            <div>ผู้สั่งซื้อ{(po.openedBy || po.createdBy) && <><br />{po.openedBy || po.createdBy}</>}</div>
-            <div>ผู้ขายรับทราบ</div>
-          </div>
-        </div>
+    <div ref={box}><div style={{ zoom }}>
+      <div ref={ref} data-no-table-enhance>
+        <style dangerouslySetInnerHTML={{ __html: CSS }} />
+        {pages.map((rows, i) => <Sheet key={i} po={po} setting={setting} rows={rows} page={i + 1} pages={pages.length} />)}
       </div>
-    </div>
+    </div></div>
   );
 });
 export default PoPaper;
 
-/** พิมพ์ / บันทึกเป็น PDF — วางใบลงกรอบเปล่าแล้วสั่งพิมพ์เฉพาะกรอบนั้น ใบยาวกี่หน้าก็ออกครบ */
-export async function printPaper(el, title) {
-  const frame = document.createElement('iframe');
-  frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:794px;height:1123px;border:0';
-  frame.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(frame);
-  const doc = frame.contentDocument;
-  doc.open();
-  doc.write(`<!doctype html><html lang="th"><head><meta charset="utf-8">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&display=swap">
-    <style>@page{size:A4 portrait;margin:12mm}body{margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    body .po-paper{min-width:0;padding:0 1px}</style></head><body>${el.innerHTML}</body></html>`);
-  doc.close();
-  doc.title = title;
-  // ฟอนต์ไทยต้องมาก่อน ไม่งั้นกระดาษออกมาเป็นฟอนต์สำรอง — เน็ตช้าหรือโหลดไม่ได้ก็ไม่รอเกิน 3 วิ
-  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
-  await Promise.race([new Promise((r) => { if (doc.readyState === 'complete') r(); else frame.contentWindow.addEventListener('load', r, { once: true }); }), wait(3000)]);
-  await Promise.race([doc.fonts?.ready, wait(3000)]);
-  // ชื่อไฟล์ PDF เบราว์เซอร์บางตัวเอาจากชื่อหน้าหลัก
-  const was = document.title;
-  document.title = title;
-  frame.contentWindow.focus();
-  frame.contentWindow.print();
-  document.title = was;
-  setTimeout(() => frame.remove(), 60000);
+function Sheet({ po, setting, rows, page, pages }) {
+  const v = po.vendor || {};
+  const c = calcPo(po);
+  return (
+    <div className="po-sheet">
+      {STAMP[po.status] && <div className="stamp">{STAMP[po.status]}</div>}
+      <div className="pg">หน้า : {page}{pages > 1 && `/${pages}`}</div>
+      <div className="top">
+        <img src="/narai-pizzeria-logo.png" alt="NARAI PIZZERIA" />
+        <div className="us"><b>{setting.name}</b>{setting.address && <div>{setting.address}</div>}{setting.phone && <div>โทร. {setting.phone}</div>}{setting.taxId && <div>เลขประจำตัวผู้เสียภาษีอากร {setting.taxId}</div>}</div>
+        <div className="ttl"><div>PURCHASE ORDER</div><div>ใบสั่งซื้อ</div></div>
+      </div>
+      <div className="ship">
+        <div><span>รหัส</span>{v.code}{v.taxId && <><span> </span><span>เลขประจำตัวผู้เสียภาษีอากร</span>{v.taxId}</>}</div>
+        <div><span>สถานที่จัดส่ง</span>{po.shipTo === WAREHOUSE_NAME && setting.shipAddress ? setting.shipAddress : po.shipTo}</div>
+      </div>
+      <div className="two">
+        <div className="box ven"><div>ชื่อ</div>
+          <div><div>{v.name || 'ยังไม่ได้เลือกบริษัท'}{v.branch && ` (${v.branch})`}</div><div>{v.address}</div>
+            {(v.phone || v.contact) && <div>{v.phone && `Tel ${v.phone}`}{v.contact && ` ติดต่อ ${v.contact}`}</div>}</div></div>
+        <div className="box ref">
+          <div>เลขที่<small>No</small></div><div>{po.no || 'ออกให้ตอนบันทึก'}</div>
+          <div>วันที่<small>Date</small></div><div>{dmy(po.date)}</div>
+          <div>กำหนดส่ง</div><div>{dmy(po.due)}</div>
+          <div>Ref No.</div><div>{po.rev ? `แก้ไขครั้งที่ ${po.rev}` : ''}</div>
+        </div>
+      </div>
+      <div className="main">
+        <div className="tb"><table>
+          <colgroup><col style={{ width: '7.7%' }} /><col style={{ width: '49.3%' }} /><col style={{ width: '10.5%' }} /><col style={{ width: '11.5%' }} /><col style={{ width: '8.5%' }} /><col /></colgroup>
+          <thead><tr><th>No.</th><th>รายละเอียดสินค้า<small>Description</small></th><th>จำนวน<small>Quantity</small></th><th>หน่วยละ<small>Unit</small></th><th>ลด<small>Discount</small></th><th>จำนวนเงิน<small>Amount</small></th></tr></thead>
+          <tbody>
+            {rows.map(({ l, no }) => (
+              <tr key={l.key}>
+                <td className="c">{no}</td>
+                <td><div className="it"><span>{l.code}</span><span>{l.name}{toNum(l.conv) !== 1 && <small>1 {l.unit} = {qtyText(l.conv)} {l.stockUnit}</small>}{l.vcode && <small>รหัสผู้ขาย {l.vcode}</small>}</span></div></td>
+                <td className="c">{qtyText(l.qty)} {l.unit}{isAdjusted(l) && <div style={{ fontSize: 12 }}>สโตร์แก้ {qtyText(l.storeQty)}</div>}</td>
+                <td className="r">{priceText(l.price)}</td><td className="r">{money(l.disc)}</td><td className="r">{money(lineAmount(l))}</td>
+              </tr>
+            ))}
+            <tr className="fill"><td /><td /><td /><td /><td /><td /></tr>
+          </tbody>
+        </table></div>
+        {page < pages ? <div className="more">มีต่อหน้า {page + 1}</div> : (
+          <div className="sum">
+            <div>
+              <div className="cnt"><span>รวม {po.lines.length} รายการ</span><span>วิธีการชำระเงิน {toNum(po.creditDays) ? `${qtyText(po.creditDays)} วัน` : 'เงินสด'}</span></div>
+              <div>({bahtText(c.total)})</div>
+              <div>หมายเหตุ {po.note}</div>
+              {setting.terms && <div>{setting.terms}</div>}
+            </div>
+            <div><span>รวม/TOTAL</span>{toNum(po.disc) > 0 && <span>ส่วนลด</span>}<span>ภาษีมูลค่าเพิ่ม {po.vat === 'none' ? '0%' : '7%'}</span><span>ยอดรวม/GRAND TOTAL</span></div>
+            {/* ราคารวม VAT แล้ว: แยกฐานภาษีออกมา ให้ รวม + ภาษี = ยอดรวม เหมือนใบเดิม */}
+            <div className="r"><span>{money(po.vat === 'in' ? c.base + toNum(po.disc) : c.sub)}</span>{toNum(po.disc) > 0 && <span>-{money(po.disc)}</span>}<span>{money(c.vat)}</span><span>{money(c.total)}</span></div>
+          </div>
+        )}
+      </div>
+      {page === pages && <div className="sig"><div>อนุมัติโดย</div><div>วันที่</div><div>ผู้รับมอบอำนาจ</div></div>}
+    </div>
+  );
 }

@@ -34,7 +34,7 @@ export function blankPo({ vendor, from, sourceOf } = {}) {
 }
 function applyVendor(po, v) {
   po.vendorId = v.id;
-  po.vendor = { name: v.name, taxId: v.taxId, branch: v.branch, address: v.address, contact: v.contact, phone: v.phone };
+  po.vendor = { code: v.code, name: v.name, taxId: v.taxId, branch: v.branch, address: v.address, contact: v.contact, phone: v.phone };
   po.creditDays = v.creditDays;
   po.vat = v.vat;
   po.due = addDays(po.date, v.leadDays);

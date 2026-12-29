@@ -204,7 +204,7 @@ function PoList({ orders, range, setRange, loading, capped, onOpen, onNew }) {
   );
 }
 
-const SETTING_LABELS = [['name', 'ชื่อบริษัท'], ['address', 'ที่อยู่'], ['taxId', 'เลขประจำตัวผู้เสียภาษี'], ['phone', 'เบอร์โทร'], ['terms', 'ข้อความท้ายใบ (เงื่อนไข)']];
+const SETTING_LABELS = [['name', 'ชื่อบริษัท'], ['address', 'ที่อยู่'], ['taxId', 'เลขประจำตัวผู้เสียภาษี'], ['phone', 'เบอร์โทร'], ['shipAddress', 'สถานที่จัดส่งของคลังกลาง (ขึ้นในใบเมื่อส่งที่คลังกลาง)'], ['terms', 'ข้อความท้ายใบ (เงื่อนไข)']];
 function SettingForm({ setting, onClose, onSaved }) {
   const [v, setV] = useState(setting);
   const [error, setError] = useState('');
