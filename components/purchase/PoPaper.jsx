@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
-import { WAREHOUSE_NAME, bahtText, calcPo, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
+import { bahtText, calcPo, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
 import { money, priceText, qtyText } from './ui';
 
 /*
@@ -17,6 +17,7 @@ const CSS = `
 .po-sheet .ttl div{padding:4px}.po-sheet .ttl div+div{border-top:1px solid #000;font-weight:700}
 .po-sheet .ship{display:flex;justify-content:space-between;gap:16px;padding:14px 8px 6px;align-items:flex-end}
 .po-sheet .ship span{padding-right:14px}
+.po-sheet .ship>div:first-child{flex:none;white-space:nowrap}
 .po-sheet .two{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:6px}
 .po-sheet .box{border:1px solid #000;border-radius:8px;padding:8px 12px;min-height:122px}
 .po-sheet .ven{display:grid;grid-template-columns:34px minmax(0,1fr);line-height:1.65}
@@ -56,7 +57,8 @@ const lineHeight = (l) => 8 + LINE * rowsOf(l.name, 36) + 17 * (Number(toNum(l.c
 function paginate(po, setting) {
   const v = po.vendor || {};
   // ชื่อ/ที่อยู่ยาวดันตารางให้เตี้ยลง
-  const head = 23 * Math.max(0, rowsOf(`${v.name} ${v.branch}`, 52) + rowsOf(v.address || '', 52) - 3) + 22 * Math.max(0, rowsOf(setting.address || '', 52) - 2);
+  const head = 23 * Math.max(0, rowsOf(`${v.name} ${v.branch}`, 52) + rowsOf(v.address || '', 52) - 3) + 22 * Math.max(0, rowsOf(setting.address || '', 52) - 2)
+    + 21 * (rowsOf(po.shipAddress || '', 48) - 1);
   const foot = 21 * Math.max(0, rowsOf(po.note || '', 48) + (setting.terms ? rowsOf(setting.terms, 52) : 0) - 1);
   const full = 750 - head; const last = 480 - head - foot;
   const pages = [[]]; let used = 0;
@@ -108,7 +110,7 @@ function Sheet({ po, setting, rows, page, pages }) {
       </div>
       <div className="ship">
         <div><span>รหัส</span>{v.code}{v.taxId && <><span> </span><span>เลขประจำตัวผู้เสียภาษีอากร</span>{v.taxId}</>}</div>
-        <div><span>สถานที่จัดส่ง</span>{po.shipTo === WAREHOUSE_NAME && setting.shipAddress ? setting.shipAddress : po.shipTo}</div>
+        <div><span>สถานที่จัดส่ง</span>{po.shipAddress || po.shipTo}</div>
       </div>
       <div className="two">
         <div className="box ven"><div>ชื่อ</div>

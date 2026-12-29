@@ -2,7 +2,7 @@
 //
 //   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code= | receipts&from=&to= | receipt&id= | stock | stockItem&code=
 //   POST /api/purchase  { action, ... }
-//        savePo · stepPo · savePoVendor · importPoVendors · savePoItemSources · savePoSetting · checkReceipt
+//        savePo · stepPo · savePoVendor · importPoVendors · savePoItemSources · savePoSetting · checkReceipt · savePoPlace · stepPoPlace
 //
 // ทางไปถึงฐาน: ต่อ SQL ตรงก่อน ไม่ติดถอยไป host API /sheets/* (lib/sheetsSource.js)
 // สิทธิ์: ทุกอย่างต้องมีเมนู purchaseOrder
@@ -12,11 +12,11 @@ import { hasPerm } from '../../lib/permissions';
 
 export const config = { maxDuration: 60 };
 
-const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'importPoVendors', 'savePoItemSources', 'savePoSetting', 'checkReceipt'];
+const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'importPoVendors', 'savePoItemSources', 'savePoSetting', 'checkReceipt', 'savePoPlace', 'stepPoPlace'];
 
 function hintOf(message) {
   if (/unknown action|ตอบไม่ใช่ JSON/i.test(message)) return 'ที่เครื่องออฟฟิศรัน update-api.bat ก่อน แล้วลองใหม่';
-  if (/CREATE TABLE permission/i.test(message)) return 'login ของฐานสร้างตารางไม่ได้ — รัน docs/schema-purchase.sql ด้วย sa ครั้งเดียว';
+  if (/CREATE TABLE permission|do not have permissions/i.test(message)) return 'login ของฐานสร้างตารางไม่ได้ — รัน docs/schema-purchase.sql ด้วย sa ครั้งเดียว';
   if (/x-api-key|WRITE_KEY/i.test(message)) return 'กุญแจ SHEETS_WRITE_KEY (หรือ QCRD_WRITE_KEY) ของเว็บกับ host-server ไม่ตรงกัน';
   return undefined;
 }
