@@ -8,6 +8,7 @@ import PoDetail from './purchase/PoDetail';
 import PoEditor, { blankPo } from './purchase/PoEditor';
 import PoItems from './purchase/PoItems';
 import PoReceipts, { ReceiptDetail } from './purchase/PoReceipts';
+import PoStock from './purchase/PoStock';
 import PoTable from './purchase/PoTable';
 import PoVendors, { VendorDetail, VendorForm } from './purchase/PoVendors';
 import { Btn, Card, ErrorBox, Field, Loading, Modal, Tabs, getPurchase, inputCls, money, monthStart, postPurchase, todayIso } from './purchase/ui';
@@ -91,7 +92,7 @@ export default function PurchaseOrder({ me }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['receipts', 'รับของ'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย']]} />
+        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['receipts', 'รับของ'], ['stock', 'สต๊อกคลังกลาง'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย']]} />
         <Btn icon={Settings} onClick={() => setShowSetting(true)}>ตั้งค่าหัวใบ</Btn>
       </div>
       <ErrorBox>{[error, itemError].filter(Boolean).join(' · ')}</ErrorBox>
@@ -111,6 +112,8 @@ export default function PurchaseOrder({ me }) {
         <PoItems items={items} sources={base.sources} vendors={base.vendors} onOpenPo={openPo} onOpenReceipt={openReceipt} onChanged={refresh} />
       ) : tab === 'receipts' ? (
         <PoReceipts onOpen={openReceipt} />
+      ) : tab === 'stock' ? (
+        <PoStock />
       ) : tab === 'vendors' ? (
         <PoVendors vendors={base.vendors} onOpen={openVendor} onNew={() => setVendorForm({ after: (v) => openVendor(v.id) })} />
       ) : (
