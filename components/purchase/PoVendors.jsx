@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Pencil, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, Search, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { dateLabel } from '../../lib/thaiDate';
 import { VAT_TYPES } from '../../lib/purchaseCalc.mjs';
 import { ReceiptTable } from './PoReceipts';
 import PoTable from './PoTable';
+import VendorImport from './VendorImport';
 import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, Tabs, Timeline, getPurchase, inputCls, money, postPurchase, priceText, qtyText } from './ui';
+
+const PAGE = 100;
 
 /** [ช่อง, ชื่อ, เต็มแถว, ชนิด] */
 const FIELDS = [
@@ -16,19 +19,25 @@ const FIELDS = [
 const EMPTY = { name: '', taxId: '', branch: 'สำนักงานใหญ่', address: '', contact: '', phone: '', email: '', vat: 'ex', creditDays: 0, leadDays: 1, bank: '', note: '', active: true };
 
 /* บริษัทผู้ขาย — รายชื่อ */
-export default function PoVendors({ vendors, onOpen, onNew }) {
+export default function PoVendors({ vendors, onOpen, onNew, onChanged }) {
   const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(PAGE);
+  const [importing, setImporting] = useState(false);
+  useEffect(() => setLimit(PAGE), [search]);
   const list = useMemo(() => {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return vendors.filter((v) => { const t = [v.code, v.name, v.contact, v.phone, v.taxId].join(' ').toLowerCase(); return words.every((w) => t.includes(w)); });
+    return vendors.filter((v) => { const t = [v.code, v.name, v.contact, v.phone, v.taxId].join(' ').toLowerCase(); return words.every((w) => t.includes(w)); })
+      .sort((a, b) => (b.lastDate || '').localeCompare(a.lastDate || ''));      // ที่เพิ่งสั่งซื้อขึ้นก่อน ที่เหลือเรียงตามรหัส
   }, [vendors, search]);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
         <div className="relative flex-1 min-w-[220px]"><Search size={16} className="absolute left-3 top-3 text-slate-400" />
           <input type="search" className={`${inputCls} pl-9`} placeholder="ค้นหาชื่อบริษัท ผู้ติดต่อ เบอร์ หรือเลขผู้เสียภาษี" aria-label="ค้นหาบริษัท" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+        <Btn icon={Upload} onClick={() => setImporting(true)}>นำเข้าจาก Excel</Btn>
         <Btn kind="primary" icon={Plus} onClick={onNew}>เพิ่มบริษัท</Btn>
       </div>
+      <p className="text-xs text-slate-400">{list.length.toLocaleString()} ราย</p>
       <Card className="overflow-x-auto">
         <table className="text-sm">
           <thead className="text-xs text-slate-500 bg-slate-50"><tr>
@@ -37,7 +46,7 @@ export default function PoVendors({ vendors, onOpen, onNew }) {
             <th className="px-4 py-3 text-right font-medium">ยอดซื้อปีนี้ (บาท)</th><th className="px-4 py-3 text-left font-medium hidden md:table-cell">สั่งล่าสุด</th>
           </tr></thead>
           <tbody className="divide-y divide-slate-50">
-            {list.map((v) => (
+            {list.slice(0, limit).map((v) => (
               <tr key={v.id} className="hover:bg-amber-50/50 cursor-pointer" onClick={() => onOpen(v.id)}>
                 <td className="px-4 py-3 align-top"><LinkBtn className="font-medium">{v.name}</LinkBtn><div className="text-xs text-slate-400">{v.code}{!v.active && ' · เลิกใช้'}</div></td>
                 <td className="px-4 py-3 align-top hidden md:table-cell">{v.contact}<div className="text-xs text-slate-400">{v.phone}</div></td>
@@ -49,8 +58,10 @@ export default function PoVendors({ vendors, onOpen, onNew }) {
             ))}
           </tbody>
         </table>
-        {!list.length && <p className="p-10 text-center text-sm text-slate-400">{vendors.length ? 'ไม่พบบริษัท' : 'ยังไม่มีบริษัท กด "เพิ่มบริษัท" เพื่อเริ่ม'}</p>}
+        {!list.length && <p className="p-10 text-center text-sm text-slate-400">{vendors.length ? 'ไม่พบบริษัท' : 'ยังไม่มีบริษัท กด "เพิ่มบริษัท" หรือ "นำเข้าจาก Excel" เพื่อเริ่ม'}</p>}
+        {list.length > limit && <div className="p-3 text-center border-t border-slate-50"><Btn onClick={() => setLimit(limit + PAGE)}>แสดงเพิ่ม (เหลือ {(list.length - limit).toLocaleString()})</Btn></div>}
       </Card>
+      {importing && <VendorImport existing={vendors} onClose={() => setImporting(false)} onDone={onChanged} />}
     </div>
   );
 }

@@ -113,7 +113,7 @@ export default function PurchaseOrder() {
       ) : tab === 'stock' ? (
         <PoStock />
       ) : tab === 'vendors' ? (
-        <PoVendors vendors={base.vendors} onOpen={openVendor} onNew={() => setVendorForm({ after: (v) => openVendor(v.id) })} />
+        <PoVendors vendors={base.vendors} onOpen={openVendor} onNew={() => setVendorForm({ after: (v) => openVendor(v.id) })} onChanged={refresh} />
       ) : (
         <>
           {draft && (
@@ -123,7 +123,7 @@ export default function PurchaseOrder() {
               <Btn onClick={() => { if (window.confirm('ทิ้งที่กรอกค้างไว้?')) setDraft(null); }}>ทิ้ง</Btn>
             </Card>
           )}
-          <PoList orders={orders} vendors={base.vendors} range={range} setRange={setRange} loading={loading} capped={capped} onOpen={openPo} onNew={() => startPo()} />
+          <PoList orders={orders} range={range} setRange={setRange} loading={loading} capped={capped} onOpen={openPo} onNew={() => startPo()} />
         </>
       )}
 
@@ -140,7 +140,7 @@ export default function PurchaseOrder() {
 }
 
 /* รายการใบสั่งซื้อ */
-function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onNew }) {
+function PoList({ orders, range, setRange, loading, capped, onOpen, onNew }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [vendor, setVendor] = useState('');
@@ -153,6 +153,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
       return words.every((w) => text.includes(w));
     });
   }, [orders, search, vendor]);
+  const ordered = useMemo(() => [...new Map(orders.map((p) => [p.vendorId, p.vendor.name]))].sort((a, b) => a[1].localeCompare(b[1], 'th')), [orders]);
   const shown = base.filter(FILTERS.find(([k]) => k === status)[2]);
   const count = (k) => base.filter(FILTERS.find(([x]) => x === k)[2]).length;
   const spent = base.filter((p) => ORDERED.includes(p.status) && p.date >= range.from && p.date <= range.to).reduce((s, p) => s + p.total, 0);
@@ -179,7 +180,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
         <div className="relative flex-1 min-w-[220px]"><Search size={16} className="absolute left-3 top-3 text-slate-400" />
           <input type="search" className={`${inputCls} pl-9`} placeholder="ค้นหาเลขใบ บริษัท รหัส หรือชื่อสินค้า" aria-label="ค้นหาใบสั่งซื้อ" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         <select className={`${inputCls} sm:!w-56`} aria-label="บริษัท" value={vendor} onChange={(e) => setVendor(e.target.value)}>
-          <option value="">ทุกบริษัท</option>{vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          <option value="">ทุกบริษัท</option>{ordered.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
         <div className="flex items-center gap-1.5 text-sm text-slate-500">
           <input type="date" aria-label="ตั้งแต่วันที่" className={`${inputCls} !w-36`} value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />ถึง

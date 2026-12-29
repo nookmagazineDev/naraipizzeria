@@ -3,6 +3,7 @@ import { ArrowLeft, Search, X } from 'lucide-react';
 import { VAT_TYPES, calcPo, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
 import { useBranches } from '../../lib/useBranches';
 import PoPaper from './PoPaper';
+import VendorPicker from './VendorPicker';
 import { Btn, Card, ErrorBox, Field, LinkBtn, addDays, inputCls, money, postPurchase, priceText, qtyText, todayIso } from './ui';
 
 const SHIP_FIXED = ['คลังกลาง', 'ครัวกลาง'];
@@ -112,10 +113,7 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
           <Card className="p-4 sm:p-5 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="บริษัทผู้ขาย" wide>
-                <select className={inputCls} value={po.vendorId} onChange={(e) => pickVendor(e.target.value)}>
-                  <option value="">เลือกบริษัท</option>
-                  {vendors.filter((v) => v.active || v.id === po.vendorId).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-                </select>
+                <VendorPicker label="บริษัทผู้ขาย" vendors={vendors.filter((v) => v.active || v.id === po.vendorId)} value={po.vendorId} onChange={pickVendor} />
               </Field>
               <Field label="วันที่ออกใบ"><input type="date" className={inputCls} value={po.date} onChange={(e) => set({ date: e.target.value })} /></Field>
               <Field label="กำหนดส่ง"><input type="date" className={inputCls} value={po.due} onChange={(e) => set({ due: e.target.value })} /></Field>
