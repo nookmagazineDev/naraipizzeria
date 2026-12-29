@@ -1,34 +1,28 @@
 import React from 'react';
 import { dateLabel } from '../../lib/thaiDate';
-import { hasAdjusted, hasAsk, receivedPct } from '../../lib/purchaseCalc.mjs';
-import { DueText, LinkBtn, StatusPill, money } from './ui';
+import { hasAdjusted, isLate } from '../../lib/purchaseCalc.mjs';
+import PoSteps from './PoSteps';
+import { LinkBtn, StatusPill, money, todayIso } from './ui';
 
-/* ตารางใบสั่งซื้อ — ใช้ทั้งหน้ารายการใบและหน้าประวัติของบริษัท */
+/* รายการใบสั่งซื้อพร้อมแถบสถานะ — ใช้ทั้งหน้ารายการใบและหน้าประวัติของบริษัท */
 export default function PoTable({ orders, hideVendor = false, onOpen, empty }) {
   if (!orders.length) return <p className="p-10 text-center text-sm text-slate-400">{empty}</p>;
   return (
-    <table className="text-sm">
-      <thead className="text-xs text-slate-500 bg-slate-50"><tr>
-        <th className="px-4 py-3 text-left font-medium">เลขที่</th>
-        {!hideVendor && <th className="px-4 py-3 text-left font-medium hidden md:table-cell">บริษัท</th>}
-        <th className="px-4 py-3 text-left font-medium hidden lg:table-cell">ส่งที่</th>
-        <th className="px-4 py-3 text-left font-medium hidden sm:table-cell">กำหนดส่ง</th>
-        <th className="px-4 py-3 text-right font-medium">ยอดรวม (บาท)</th><th className="px-4 py-3 text-left font-medium">สถานะ</th>
-      </tr></thead>
-      <tbody className="divide-y divide-slate-50">
-        {orders.map((p) => (
-          <tr key={p.id} className="hover:bg-amber-50/50 cursor-pointer" onClick={() => onOpen(p.id)}>
-            <td className="px-4 py-3 align-top"><LinkBtn className="font-semibold whitespace-nowrap">{p.no}{p.rev ? ` R${p.rev}` : ''}</LinkBtn>
-              <div className="text-xs text-slate-400">{dateLabel(p.date)}</div>{!hideVendor && <div className="text-xs text-slate-600 md:hidden">{p.vendor.name}</div>}</td>
-            {!hideVendor && <td className="px-4 py-3 align-top hidden md:table-cell">{p.vendor.name}<div className="text-xs text-slate-400">{p.lines.length} รายการ</div></td>}
-            <td className="px-4 py-3 align-top hidden lg:table-cell">{p.shipTo}</td>
-            <td className="px-4 py-3 align-top whitespace-nowrap hidden sm:table-cell"><DueText po={p} /></td>
-            <td className="px-4 py-3 align-top text-right tabular-nums"><b>{money(p.total)}</b></td>
-            <td className="px-4 py-3 align-top"><StatusPill po={p} />{p.status === 'partial' && <div className="text-xs text-slate-500 mt-1">รับแล้ว {receivedPct(p)}%</div>}
-              {hasAsk(p) ? <div className="text-xs text-rose-600 mt-1">สโตร์ขอเพิ่มยอด</div> : hasAdjusted(p) && <div className="text-xs text-cyan-700 mt-1">สโตร์แก้ยอด</div>}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="divide-y divide-slate-100">
+      {orders.map((p) => (
+        <div key={p.id} onClick={() => onOpen(p.id)}
+          className="p-4 grid grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)_150px] gap-x-5 gap-y-3 items-center text-sm cursor-pointer hover:bg-amber-50/50">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2"><LinkBtn className="font-semibold">{p.no}{p.rev ? ` R${p.rev}` : ''}</LinkBtn><StatusPill po={p} /></div>
+            {!hideVendor && <div className="text-slate-700 break-words">{p.vendor.name}</div>}
+            <div className="text-xs text-slate-400">{dateLabel(p.date)} · {p.lines.length} รายการ · ส่งที่ {p.shipTo}</div>
+            {isLate(p, todayIso()) && <div className="text-xs font-medium text-rose-600">เลยกำหนดส่ง</div>}
+            {hasAdjusted(p) && <div className="text-xs text-cyan-700">สโตร์แก้ยอด</div>}
+          </div>
+          <div className="order-last lg:order-none col-span-2 lg:col-span-1"><PoSteps po={p} /></div>
+          <div className="text-right self-start lg:self-center"><b className="tabular-nums">{money(p.total)}</b><div className="text-xs text-slate-400">บาท</div></div>
+        </div>
+      ))}
+    </div>
   );
 }

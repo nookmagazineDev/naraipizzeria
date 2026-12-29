@@ -33,7 +33,7 @@
 //    GET  /sheets/scan-edit-history?date=&emp=   ประวัติการแก้ของคนหนึ่งในวันหนึ่ง
 //    GET  /sheets/chicken-plan-setting?outlet=   ค่าตั้งแพลนเตรียมข้าวมันไก่ (dbo.chicken_plan_setting)
 //    GET  /sheets/purchase?view=...         ใบสั่งซื้อ PO/บริษัทผู้ขาย/ราคาซื้อ (dbo.po_*) — ต้องมี x-api-key แม้แค่อ่าน
-//    GET  /sheets/store-po?view=...         ใบ PO ที่อนุมัติแล้ว/ใบรับของ ให้เว็บสโตร์ (narai-storefct) — กุญแจ x-store-key
+//    GET  /sheets/store-po?view=...         ใบ PO ที่เปิดแล้ว/ใบรับของ ให้เว็บสโตร์ (narai-storefct) — กุญแจ x-store-key
 //    POST /sheets/store-po { action, ... }  saveReceipt · voidReceipt · setPoStoreQty · saveStockCount (กุญแจเดียวกัน ทำได้แค่นี้)
 //    POST /sheets/save   { action, ... }   เขียน (ต้องมี header x-api-key)
 //                                          action: saveOtherExpense · bulkImport ·
@@ -191,7 +191,7 @@ function getPurchase() {
 }
 
 /**
- * กุญแจของเว็บสโตร์ — แยกจาก SHEETS_WRITE_KEY เพราะตัวนั้นแก้ได้ทุกอย่างรวมทั้งอนุมัติใบ PO
+ * กุญแจของเว็บสโตร์ — แยกจาก SHEETS_WRITE_KEY เพราะตัวนั้นแก้ได้ทุกอย่างรวมทั้งเปิดใบ PO
  * env STORE_PO_KEY ถ้าตั้งไว้ · ไม่ตั้ง = สุ่มให้ครั้งเดียวแล้วเก็บในไฟล์ store-po.key ข้างไฟล์นี้ (ไม่ขึ้น git)
  * เอาค่าในไฟล์นั้นไปใส่ STORE_PO_KEY ใน .env ของ narai-storefct
  */
@@ -384,7 +384,7 @@ function mountSheets(app) {
   app.get('/sheets/purchase', needKey, (req, res) =>
     send(res, getPurchase().then(c => c.readPurchase(req.query)), 'readPurchase'));
 
-  // เว็บสโตร์: ดูใบ PO ที่อนุมัติแล้ว รับของ ยกเลิกใบรับ แก้ยอดในช่องของสโตร์ และสต๊อกคลังกลาง
+  // เว็บสโตร์: ดูใบ PO ที่เปิดแล้ว รับของ ยกเลิกใบรับ แก้ยอดในช่องของสโตร์ และสต๊อกคลังกลาง
   const STORE_KEY = storePoKey();
   const needStoreKey = (req, res, next) => {
     if (!STORE_KEY) return res.status(503).json({ status: 'error', message: 'เครื่องออฟฟิศยังไม่มีกุญแจของเว็บสโตร์ — ตั้ง env STORE_PO_KEY ให้ NaraiAPI' });

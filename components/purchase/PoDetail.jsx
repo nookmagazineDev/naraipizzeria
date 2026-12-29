@@ -1,26 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Copy, Pencil, Printer } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { OPEN, ORDERED, calcStore, hasAsk, isLate, needQty, receivedPct, toNum } from '../../lib/purchaseCalc.mjs';
+import { OPEN, ORDERED, isLate, needQty, receivedPct } from '../../lib/purchaseCalc.mjs';
 import { dateLabel } from '../../lib/thaiDate';
+import PoSteps from './PoSteps';
 import PoPaper, { printPaper } from './PoPaper';
-import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, StatusPill, Timeline, getPurchase, inputCls, money, postPurchase, qtyText, todayIso } from './ui';
+import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, StatusPill, Timeline, getPurchase, inputCls, postPurchase, qtyText, todayIso } from './ui';
 
-/** กล่องยืนยันของแต่ละขั้น — reason = ต้องใส่เหตุผล (ฝั่งเซิร์ฟเวอร์บังคับซ้ำอีกชั้น) */
+/** ขั้นที่ต้องใส่เหตุผล (ฝั่งเซิร์ฟเวอร์บังคับซ้ำอีกชั้น) */
 const ASK = {
-  approve: { title: 'อนุมัติและสั่งซื้อ', ok: 'อนุมัติ', text: (p) => `${p.vendor.name} ยอด ${money(p.total)} บาท ราคาในใบนี้จะถูกจำเป็นราคาซื้อปัจจุบันของแต่ละรหัส` },
-  back: { title: 'ตีกลับให้แก้', ok: 'ตีกลับ', text: () => 'ใบจะกลับไปเป็นร่าง', reason: 'ต้องแก้อะไร' },
-  revise: { title: 'แก้ไขใบที่อนุมัติแล้ว', ok: 'ดึงกลับมาแก้', text: () => 'ใบจะกลับเป็นร่าง นับเป็นการแก้ไขครั้งใหม่ และต้องขออนุมัติอีกรอบ ยอดที่สโตร์แก้ไว้จะถูกล้าง', reason: 'เหตุผล' },
-  cancel: { title: 'ยกเลิกใบนี้', ok: 'ยกเลิกใบ', text: () => 'ใบยังอยู่ในประวัติ แต่กลับมาใช้ไม่ได้', reason: 'เหตุผลที่ยกเลิก' },
-  close: { title: 'ปิดใบ', ok: 'ปิดใบ', text: () => 'ใช้เมื่อไม่รอของที่เหลือแล้ว สโตร์จะรับของตามใบนี้ต่อไม่ได้ ถ้ารับครบระบบปิดใบให้เอง', reason: 'ปิดเพราะอะไร' },
-  askNo: { title: 'ไม่อนุมัติยอดที่ขอเพิ่ม', ok: 'ไม่อนุมัติ', text: () => 'ใบจะใช้ยอดเดิมต่อ และสโตร์จะเห็นเหตุผลในประวัติของใบ', reason: 'เหตุผล' },
+  cancel: { title: 'ยกเลิกใบนี้', ok: 'ยกเลิกใบ', text: 'ใบยังอยู่ในประวัติ แต่กลับมาใช้ไม่ได้ สโตร์จะไม่เห็นใบนี้อีก', reason: 'เหตุผลที่ยกเลิก' },
+  close: { title: 'ปิดใบ ไม่รอของที่เหลือ', ok: 'ปิดใบ', text: 'สโตร์จะรับของตามใบนี้ต่อไม่ได้ ถ้ารับครบระบบปิดใบให้เอง ไม่ต้องกดตรงนี้', reason: 'ปิดเพราะอะไร' },
 };
-const DONE = {
-  send: 'ส่งขออนุมัติแล้ว', approve: 'อนุมัติแล้ว', back: 'ตีกลับแล้ว', revise: 'ดึงกลับมาแก้แล้ว', cancel: 'ยกเลิกใบแล้ว', close: 'ปิดใบแล้ว',
-  askOk: 'อนุมัติยอดเพิ่มแล้ว', askNo: 'ไม่อนุมัติยอดเพิ่ม',
-};
+const DONE = { open: 'เปิดแล้ว สโตร์เห็นใบนี้แล้ว', cancel: 'ยกเลิกใบแล้ว', close: 'ปิดใบแล้ว' };
 
-export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCopy, onVendor, onReceipt, onChanged }) {
+export default function PoDetail({ id, setting, onBack, onEdit, onCopy, onVendor, onReceipt, onChanged }) {
   const [data, setData] = useState(null);      // { po, log, receipts }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -38,8 +32,7 @@ export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCo
       setDialog('');
       toast.success(`${data.po.no} ${DONE[step]}`);
       onChanged();
-      const po = await load();
-      if (step === 'revise') onEdit(po);
+      await load();
     } catch (err) {
       // ใบอาจถูกคนอื่นแก้ไปแล้ว — โหลดของล่าสุดมาให้เห็นพร้อมข้อความ
       setDialog('');
@@ -64,21 +57,19 @@ export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCo
         {isLate(po, todayIso()) && <span className="text-sm text-rose-600 font-medium">เลยกำหนดส่ง</span>}
       </div>
       <div className="flex flex-wrap gap-2">
-        {s === 'draft' && <>{canApprove && act('approve', 'อนุมัติและสั่งซื้อ', 'primary')}{act('send', canApprove ? 'ส่งให้คนอื่นอนุมัติ' : 'ส่งขออนุมัติ', canApprove ? 'plain' : 'primary')}<Btn icon={Pencil} disabled={Boolean(busy)} onClick={() => onEdit(po)}>แก้ไข</Btn></>}
-        {s === 'wait' && <>{canApprove && act('approve', 'อนุมัติและสั่งซื้อ', 'primary')}{act('back', 'ตีกลับให้แก้')}</>}
-        {s === 'approved' && act('revise', 'แก้ไขใบ', 'plain', { icon: Pencil })}
+        {s === 'draft' && act('open', 'เปิด PO', 'primary')}
+        {['draft', 'approved'].includes(s) && <Btn icon={Pencil} disabled={Boolean(busy)} onClick={() => onEdit(po)}>แก้ไข</Btn>}
         <Btn icon={Printer} onClick={() => printPaper(paper.current, `${po.no} ${po.vendor.name}`)}>พิมพ์ / บันทึก PDF</Btn>
         <Btn icon={Copy} onClick={() => onCopy(po)}>สั่งซ้ำ</Btn>
-        {OPEN.includes(s) && act('close', 'ปิดใบ')}
-        {['draft', 'wait', 'approved'].includes(s) && act('cancel', 'ยกเลิกใบ', 'danger')}
+        {s === 'partial' && act('close', 'ปิดใบ ไม่รอของที่เหลือ')}
+        {['draft', 'approved'].includes(s) && act('cancel', 'ยกเลิกใบ', 'danger')}
       </div>
-      {s === 'wait' && !canApprove && <p className="text-sm text-slate-500">รอผู้มีสิทธิ์อนุมัติ</p>}
       <ErrorBox>{error}</ErrorBox>
+      {ORDERED.includes(s) && <Card className="p-4 max-w-[820px]"><PoSteps po={po} /></Card>}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
         <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white max-w-[820px]"><PoPaper ref={paper} po={po} setting={setting} /></div>
         <div className="space-y-4 min-w-0">
-          {hasAsk(po) && <AskCard po={po} canApprove={canApprove} act={act} />}
           {ORDERED.includes(s) && <ReceivedCard po={po} receipts={receipts} onReceipt={onReceipt} />}
           <Card className="p-4"><LinkBtn className="text-sm" onClick={() => onVendor(po.vendorId)}>ดูประวัติ {po.vendor.name}</LinkBtn></Card>
           <Card className="p-4 space-y-3"><h3 className="font-bold text-slate-800">ประวัติของใบนี้</h3><Timeline log={log} /></Card>
@@ -107,32 +98,13 @@ function ReceivedCard({ po, receipts, onReceipt }) {
   );
 }
 
-function AskCard({ po, canApprove, act }) {
-  const more = calcStore(po, true).total - calcStore(po).total;
-  return (
-    <Card className="p-4 space-y-3 !border-amber-300 bg-amber-50">
-      <h3 className="font-bold text-slate-800">สโตร์ขอเพิ่มยอด</h3>
-      {po.lines.filter((l) => l.askQty !== null).map((l) => (
-        <div key={l.key} className="flex justify-between gap-3 text-sm">
-          <span className="min-w-0 break-words">{l.name}</span>
-          <span className="text-right whitespace-nowrap"><b>{qtyText(needQty(l))} → {qtyText(l.askQty)} {l.unit}</b>
-            {needQty(l) !== toNum(l.qty) && <span className="block text-xs text-slate-500">ออฟฟิศสั่ง {qtyText(l.qty)}</span>}</span>
-        </div>
-      ))}
-      <div className="flex justify-between text-sm"><span>เงินเพิ่มถ้าอนุมัติ</span><b className="text-rose-600">+{money(more)}</b></div>
-      {canApprove ? <div className="flex flex-wrap gap-2">{act('askOk', 'อนุมัติยอดเพิ่ม', 'primary')}{act('askNo', 'ไม่อนุมัติ')}</div>
-        : <p className="text-sm text-slate-500">รอผู้มีสิทธิ์อนุมัติ</p>}
-    </Card>
-  );
-}
-
 function StepDialog({ cfg, po, busy, onClose, onOk }) {
   const [note, setNote] = useState('');
   return (
     <Modal title={`${cfg.title} ${po.no}`} onClose={onClose}
-      footer={<><Btn onClick={onClose}>ยังไม่ทำ</Btn><Btn kind="primary" busy={busy} disabled={Boolean(cfg.reason) && !note.trim()} onClick={() => onOk(note.trim())}>{cfg.ok}</Btn></>}>
-      <p className="text-sm text-slate-600">{cfg.text(po)}</p>
-      {cfg.reason && <Field label={cfg.reason}><textarea autoFocus rows={3} maxLength={1000} className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
+      footer={<><Btn onClick={onClose}>ยังไม่ทำ</Btn><Btn kind="primary" busy={busy} disabled={!note.trim()} onClick={() => onOk(note.trim())}>{cfg.ok}</Btn></>}>
+      <p className="text-sm text-slate-600">{cfg.text}</p>
+      <Field label={cfg.reason}><textarea autoFocus rows={3} maxLength={1000} className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
     </Modal>
   );
 }

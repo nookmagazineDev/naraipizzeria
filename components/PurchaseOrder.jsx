@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Plus, Search, Settings } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import toast from 'react-hot-toast';
-import { hasPerm } from '../lib/permissions';
-import { ORDERED, PO_STATUS, VAT_TYPES, hasAdjusted, hasAsk, isLate, itemKey, lineAmount } from '../lib/purchaseCalc.mjs';
+import { ORDERED, PO_STATUS, VAT_TYPES, hasAdjusted, isLate, itemKey, lineAmount, poStatusText } from '../lib/purchaseCalc.mjs';
 import PoDetail from './purchase/PoDetail';
 import PoEditor, { blankPo } from './purchase/PoEditor';
 import PoItems from './purchase/PoItems';
@@ -14,7 +13,7 @@ import PoVendors, { VendorDetail, VendorForm } from './purchase/PoVendors';
 import { Btn, Card, ErrorBox, Field, Loading, Modal, Tabs, getPurchase, inputCls, money, monthStart, postPurchase, todayIso } from './purchase/ui';
 
 /*
- * จัดซื้อ — ใบสั่งซื้อ (PO): ออกใบ · อนุมัติ · ตรวจใบรับของ · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย
+ * จัดซื้อ — ใบสั่งซื้อ (PO): เปิดใบ · ดูสถานะ · ตรวจใบรับของ · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย
  *
  * รหัส/ชื่อ/หน่วยสินค้าใช้ทะเบียนเดียวกับ QC/RD › วัตถุดิบ (/api/qcrd?sheet=item)
  * ใบ บริษัท และราคาซื้ออยู่ในตาราง dbo.po_* ผ่าน /api/purchase (ตรรกะทั้งหมดอยู่ที่ lib/purchaseSql.mjs)
@@ -29,11 +28,10 @@ const writeDraft = (po) => {
 
 const FILTERS = [
   ['', 'ทั้งหมด', () => true], ...Object.entries(PO_STATUS).map(([k, t]) => [k, t, (p) => p.status === k]),
-  ['late', 'เลยกำหนดส่ง', (p) => isLate(p, todayIso())], ['ask', 'สโตร์ขอเพิ่มยอด', hasAsk], ['adj', 'สโตร์แก้ยอด', hasAdjusted],
+  ['late', 'เลยกำหนดส่ง', (p) => isLate(p, todayIso())], ['adj', 'สโตร์แก้ยอด', hasAdjusted],
 ];
 
-export default function PurchaseOrder({ me }) {
-  const canApprove = hasPerm(me, 'approvePo');
+export default function PurchaseOrder() {
   const [tab, setTab] = useState('po');
   const [page, setPage] = useState({ name: 'list' });      // list | edit | po (id) | vendor (id) | receipt (id)
   const [base, setBase] = useState(null);                  // { vendors, sources, setting }
@@ -98,12 +96,12 @@ export default function PurchaseOrder({ me }) {
       <ErrorBox>{[error, itemError].filter(Boolean).join(' · ')}</ErrorBox>
 
       {page.name === 'edit' && draft ? (
-        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting} canApprove={canApprove}
+        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting}
           onClose={() => { if (draft.id) setPage({ name: 'po', id: draft.id }); else list(); }}
           onNewVendor={(after) => setVendorForm({ after })}
-          onSaved={async (res, mode) => { setDraft(null); toast.success({ approve: `${res.no} อนุมัติแล้ว`, send: `ส่ง ${res.no} ขออนุมัติแล้ว`, draft: `บันทึกร่าง ${res.no} แล้ว` }[mode]); setPage({ name: 'po', id: res.id }); refresh(); }} />
+          onSaved={async (res, mode) => { setDraft(null); toast.success({ open: `เปิด ${res.no} แล้ว สโตร์เห็นใบนี้แล้ว`, edit: `แก้ไข ${res.no} แล้ว`, draft: `บันทึกร่าง ${res.no} แล้ว` }[mode]); setPage({ name: 'po', id: res.id }); refresh(); }} />
       ) : page.name === 'po' ? (
-        <PoDetail key={page.id} id={page.id} setting={base.setting} canApprove={canApprove} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onReceipt={openReceipt} onChanged={refresh} />
+        <PoDetail key={page.id} id={page.id} setting={base.setting} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onReceipt={openReceipt} onChanged={refresh} />
       ) : page.name === 'receipt' ? (
         <ReceiptDetail key={page.id} id={page.id} setting={base.setting} onBack={list} onPo={openPo} onVendor={openVendor} onChanged={refresh} />
       ) : vendor ? (
@@ -161,7 +159,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
 
   const exportExcel = () => {
     const rows = [['เลขที่', 'แก้ครั้งที่', 'วันที่', 'กำหนดส่ง', 'บริษัท', 'ส่งที่', 'สถานะ', 'รหัส', 'รายการ', 'จำนวน', 'สโตร์แก้', 'หน่วย', 'ราคา', 'รวม', 'ภาษี', 'ยอดสุทธิทั้งใบ']];
-    shown.forEach((p) => p.lines.forEach((l, i) => rows.push([p.no, p.rev, p.date, p.due, p.vendor.name, p.shipTo, p.closed ? 'ปิดใบแล้ว' : PO_STATUS[p.status],
+    shown.forEach((p) => p.lines.forEach((l, i) => rows.push([p.no, p.rev, p.date, p.due, p.vendor.name, p.shipTo, poStatusText(p),
       l.code, l.name, l.qty, l.storeQty ?? '', l.unit, l.price, lineAmount(l), VAT_TYPES[p.vat], i === 0 ? p.total : ''])));
     const ws = XLSX.utils.aoa_to_sheet(rows);
     ws['!cols'] = [14, 8, 11, 11, 32, 12, 12, 12, 40, 9, 9, 9, 10, 12, 20, 14].map((wch) => ({ wch }));
@@ -173,7 +171,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
   return (
     <>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[[`${count('wait')} ใบ`, 'รออนุมัติ'], [`${count('approved') + count('partial')} ใบ`, 'รอรับของ'], [`${count('late')} ใบ`, 'เลยกำหนดส่ง', count('late') > 0], [money(spent), 'ยอดสั่งซื้อในช่วงนี้ (บาท)']].map(([n, t, red]) => (
+        {[[`${count('approved')} ใบ`, 'รอจัดส่ง'], [`${count('partial')} ใบ`, 'ยังไม่ครบ'], [`${count('late')} ใบ`, 'เลยกำหนดส่ง', count('late') > 0], [money(spent), 'ยอดสั่งซื้อในช่วงนี้ (บาท)']].map(([n, t, red]) => (
           <Card key={t} className="p-4"><b className={`block text-lg tabular-nums ${red ? 'text-rose-600' : 'text-slate-900'}`}>{n}</b><span className="text-xs text-slate-500">{t}</span></Card>
         ))}
       </div>
@@ -188,7 +186,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
           <input type="date" aria-label="ถึงวันที่" className={`${inputCls} !w-36`} value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
         </div>
         <Btn icon={Download} disabled={!shown.length} onClick={exportExcel}>Excel</Btn>
-        <Btn kind="primary" icon={Plus} onClick={onNew}>ออกใบ PO</Btn>
+        <Btn kind="primary" icon={Plus} onClick={onNew}>เปิด PO</Btn>
       </div>
       <div className="flex flex-wrap gap-2">
         {FILTERS.map(([k, t]) => (
@@ -200,7 +198,7 @@ function PoList({ orders, vendors, range, setRange, loading, capped, onOpen, onN
       <Card className="overflow-x-auto">
         {loading ? <Loading /> : <PoTable orders={shown} onOpen={onOpen} empty={orders.length ? 'ไม่มีใบตามเงื่อนไขนี้' : 'ยังไม่มีใบสั่งซื้อในช่วงนี้'} />}
       </Card>
-      <p className="text-xs text-slate-400">ใบที่ยังไม่จบ (ร่าง รออนุมัติ รอรับของ) แสดงเสมอ แม้อยู่นอกช่วงวันที่</p>
+      <p className="text-xs text-slate-400">ใบที่ยังไม่จบ (ร่าง รอจัดส่ง ยังไม่ครบ) แสดงเสมอ แม้อยู่นอกช่วงวันที่</p>
     </>
   );
 }
