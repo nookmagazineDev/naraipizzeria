@@ -42,7 +42,8 @@ export default async function handler(req, res) {
 
     const { action, ...body } = req.body || {};
     if (!ACTIONS.includes(action)) return res.status(400).json({ status: 'error', message: 'ไม่รู้จักคำสั่งนี้' });
-    if (action === 'stepPo' && APPROVE_STEPS.includes(body.step) && me && !hasPerm(me, 'approvePo')) {
+    const approving = (action === 'stepPo' && APPROVE_STEPS.includes(body.step)) || (action === 'savePo' && body.approve);
+    if (approving && me && !hasPerm(me, 'approvePo')) {
       return deny('บัญชีนี้ไม่มีสิทธิ์อนุมัติใบ PO');
     }
     const data = await writePurchase(action, { ...body, by: me?.displayName || me?.username || '' });

@@ -98,10 +98,10 @@ export default function PurchaseOrder({ me }) {
       <ErrorBox>{[error, itemError].filter(Boolean).join(' · ')}</ErrorBox>
 
       {page.name === 'edit' && draft ? (
-        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting}
+        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting} canApprove={canApprove}
           onClose={() => { if (draft.id) setPage({ name: 'po', id: draft.id }); else list(); }}
           onNewVendor={(after) => setVendorForm({ after })}
-          onSaved={async (res, send) => { setDraft(null); toast.success(send ? `ส่ง ${res.no} ขออนุมัติแล้ว` : `บันทึกร่าง ${res.no} แล้ว`); setPage({ name: 'po', id: res.id }); refresh(); }} />
+          onSaved={async (res, mode) => { setDraft(null); toast.success({ approve: `${res.no} อนุมัติแล้ว`, send: `ส่ง ${res.no} ขออนุมัติแล้ว`, draft: `บันทึกร่าง ${res.no} แล้ว` }[mode]); setPage({ name: 'po', id: res.id }); refresh(); }} />
       ) : page.name === 'po' ? (
         <PoDetail key={page.id} id={page.id} setting={base.setting} canApprove={canApprove} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onReceipt={openReceipt} onChanged={refresh} />
       ) : page.name === 'receipt' ? (

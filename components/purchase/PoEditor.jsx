@@ -40,7 +40,7 @@ function applyVendor(po, v) {
 }
 
 /* ฟอร์มออก/แก้ใบ PO — ค่าที่กรอกอยู่ในตัวแปร po ของหน้าแม่ (เก็บสำรองไว้ในเบราว์เซอร์กันหาย) */
-export default function PoEditor({ po, setPo, vendors, items, sources, orders, setting, onClose, onSaved, onNewVendor }) {
+export default function PoEditor({ po, setPo, vendors, items, sources, orders, setting, canApprove, onClose, onSaved, onNewVendor }) {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState('');
@@ -84,15 +84,16 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
   const last = po.vendorId && orders.find((o) => o.vendorId === po.vendorId && o.status !== 'cancelled' && o.id !== po.id);
 
   // กรอกจำนวน/ราคาไม่ครบ ฝั่งเซิร์ฟเวอร์จะบอกเองว่าตัวไหน — ที่นี่เช็กเฉพาะที่ทำให้ส่งไปก็ไม่มีความหมาย
-  const save = async (send) => {
+  // mode = 'draft' | 'send' | 'approve' (คนที่มีสิทธิ์อนุมัติ จบในขั้นเดียว ไม่ต้องส่งให้ตัวเองอนุมัติ)
+  const save = async (mode) => {
     if (!po.vendorId) { setError('เลือกบริษัทผู้ขายก่อน'); return; }
     if (!po.lines.length) { setError('ใส่สินค้าอย่างน้อย 1 รายการ'); return; }
-    setSaving(send ? 'send' : 'draft');
+    setSaving(mode);
     setError('');
     try {
       const { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines } = po;
-      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines, send });
-      await onSaved(res, send);
+      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines, send: mode === 'send', approve: mode === 'approve' });
+      await onSaved(res, mode);
     } catch (err) {
       setError(err.message);
       setSaving('');
@@ -195,8 +196,9 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
             </div>
             <ErrorBox>{error}</ErrorBox>
             <div className="flex flex-wrap gap-2">
-              <Btn kind="primary" busy={saving === 'send'} disabled={Boolean(saving)} onClick={() => save(true)}>บันทึกและส่งขออนุมัติ</Btn>
-              <Btn busy={saving === 'draft'} disabled={Boolean(saving)} onClick={() => save(false)}>บันทึกร่าง</Btn>
+              {canApprove && <Btn kind="primary" busy={saving === 'approve'} disabled={Boolean(saving)} onClick={() => save('approve')}>บันทึกและอนุมัติ</Btn>}
+              <Btn kind={canApprove ? 'plain' : 'primary'} busy={saving === 'send'} disabled={Boolean(saving)} onClick={() => save('send')}>{canApprove ? 'ส่งให้คนอื่นอนุมัติ' : 'บันทึกและส่งขออนุมัติ'}</Btn>
+              <Btn busy={saving === 'draft'} disabled={Boolean(saving)} onClick={() => save('draft')}>บันทึกร่าง</Btn>
             </div>
           </Card>
         </div>

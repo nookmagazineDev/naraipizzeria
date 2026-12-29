@@ -64,7 +64,7 @@ export default function PoDetail({ id, setting, canApprove, onBack, onEdit, onCo
         {isLate(po, todayIso()) && <span className="text-sm text-rose-600 font-medium">เลยกำหนดส่ง</span>}
       </div>
       <div className="flex flex-wrap gap-2">
-        {s === 'draft' && <>{act('send', 'ส่งขออนุมัติ', 'primary')}<Btn icon={Pencil} disabled={Boolean(busy)} onClick={() => onEdit(po)}>แก้ไข</Btn></>}
+        {s === 'draft' && <>{canApprove && act('approve', 'อนุมัติและสั่งซื้อ', 'primary')}{act('send', canApprove ? 'ส่งให้คนอื่นอนุมัติ' : 'ส่งขออนุมัติ', canApprove ? 'plain' : 'primary')}<Btn icon={Pencil} disabled={Boolean(busy)} onClick={() => onEdit(po)}>แก้ไข</Btn></>}
         {s === 'wait' && <>{canApprove && act('approve', 'อนุมัติและสั่งซื้อ', 'primary')}{act('back', 'ตีกลับให้แก้')}</>}
         {s === 'approved' && act('revise', 'แก้ไขใบ', 'plain', { icon: Pencil })}
         <Btn icon={Printer} onClick={() => printPaper(paper.current, `${po.no} ${po.vendor.name}`)}>พิมพ์ / บันทึก PDF</Btn>
