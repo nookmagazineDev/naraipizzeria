@@ -1,6 +1,6 @@
-/* ใบสั่งซื้อ ใบรับของ และยอดนับคลังกลาง (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
-   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs, lib/receiptSql.mjs, lib/warehouseSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
-   รันด้วย sa ครั้งเดียว เฉพาะตอนที่ login ของเว็บไม่มีสิทธิ์สร้างตาราง */
+/* ใบสั่งซื้อ ใบรับของ ยอดนับคลังกลาง และสถานที่จัดส่ง (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
+   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs, lib/receiptSql.mjs, lib/warehouseSql.mjs, lib/placeSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
+   รันด้วย sa ครั้งเดียว เฉพาะตอนที่ login ของเว็บไม่มีสิทธิ์สร้างตาราง (รันซ้ำได้ ของเดิมไม่หาย) */
 IF OBJECT_ID(N'dbo.po_vendor', N'U') IS NULL
 CREATE TABLE dbo.po_vendor (
   vendor_id   INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_po_vendor PRIMARY KEY,
@@ -178,5 +178,26 @@ CREATE TABLE dbo.po_stock_count (
   by_who     NVARCHAR(100) NULL,
   at         DATETIME2(0)  NOT NULL DEFAULT (SYSDATETIME()),
   INDEX IX_po_stock_count_item (item_key, count_date DESC, count_id DESC)
+);
+GO
+
+IF COL_LENGTH(N'dbo.po_order', N'ship_address') IS NULL
+ALTER TABLE dbo.po_order ADD ship_address NVARCHAR(500) NULL, ship_stock VARCHAR(2) NULL;
+GO
+
+IF COL_LENGTH(N'dbo.po_receipt', N'stock') IS NULL
+ALTER TABLE dbo.po_receipt ADD stock VARCHAR(2) NULL;
+GO
+
+IF OBJECT_ID(N'dbo.po_place', N'U') IS NULL
+CREATE TABLE dbo.po_place (
+  place_id   INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_po_place PRIMARY KEY,
+  name       NVARCHAR(60)  NOT NULL,
+  address    NVARCHAR(300) NULL,
+  contact    NVARCHAR(100) NULL,
+  stock      VARCHAR(2)    NOT NULL DEFAULT ('no'),
+  is_default BIT           NOT NULL DEFAULT (0),
+  active     BIT           NOT NULL DEFAULT (1),
+  ver        INT           NOT NULL DEFAULT (1)
 );
 GO

@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Plus, Search, Settings } from 'lucide-react';
 import * as XLSX from 'xlsx-js-style';
 import toast from 'react-hot-toast';
-import { ORDERED, PO_STATUS, VAT_TYPES, hasAdjusted, isLate, itemKey, lineAmount, poStatusText } from '../lib/purchaseCalc.mjs';
+import { DEFAULT_PLACES, ORDERED, PO_STATUS, VAT_TYPES, hasAdjusted, isLate, itemKey, lineAmount, poStatusText } from '../lib/purchaseCalc.mjs';
 import PoDetail from './purchase/PoDetail';
 import PoEditor, { blankPo } from './purchase/PoEditor';
 import PoItems from './purchase/PoItems';
+import PoPlaces, { PlaceForm } from './purchase/PoPlaces';
 import PoReceipts, { ReceiptDetail } from './purchase/PoReceipts';
 import PoStock from './purchase/PoStock';
 import PoTable from './purchase/PoTable';
@@ -34,7 +35,7 @@ const FILTERS = [
 export default function PurchaseOrder() {
   const [tab, setTab] = useState('po');
   const [page, setPage] = useState({ name: 'list' });      // list | edit | po (id) | vendor (id) | receipt (id)
-  const [base, setBase] = useState(null);                  // { vendors, sources, setting }
+  const [base, setBase] = useState(null);                  // { vendors, sources, setting, places }
   const [items, setItems] = useState([]);
   const [orders, setOrders] = useState([]);
   const [capped, setCapped] = useState(false);
@@ -44,11 +45,15 @@ export default function PurchaseOrder() {
   const [itemError, setItemError] = useState('');
   const [draft, setDraftState] = useState(null);
   const [vendorForm, setVendorForm] = useState(null);      // { after(vendor, vendors) }
+  const [placeForm, setPlaceForm] = useState(null);        // { after(name) } เพิ่มสถานที่จากในใบที่กรอกอยู่
   const [showSetting, setShowSetting] = useState(false);
   useEffect(() => setDraftState(readDraft()), []);
   const setDraft = (po) => { setDraftState(po); writeDraft(po); };
 
-  const loadBase = useCallback(() => getPurchase({ view: 'base' }).then((d) => { setBase(d); return d; }), []);
+  const loadBase = useCallback(() => getPurchase({ view: 'base' }).then((data) => {
+    const d = { places: DEFAULT_PLACES, ...data };      // host-server รุ่นเก่ายังไม่ส่ง places มา
+    setBase(d); return d;
+  }), []);
   const loadOrders = useCallback(async () => {
     if (!range.from || !range.to) return;
     const d = await getPurchase({ view: 'orders', ...range });
@@ -72,7 +77,7 @@ export default function PurchaseOrder() {
   const sourceOf = (key, vendorId) => base?.sources.find((s) => s.key === key && s.vendorId === vendorId);
   const startPo = (opts = {}) => {
     if (draft && !window.confirm('มีใบที่กรอกค้างไว้ยังไม่ได้บันทึก ทิ้งใบนั้นแล้วเริ่มใบใหม่?')) return;
-    setDraft(blankPo({ ...opts, sourceOf })); setTab('po'); setPage({ name: 'edit' });
+    setDraft(blankPo({ ...opts, places: base.places, sourceOf })); setTab('po'); setPage({ name: 'edit' });
   };
   const editPo = (po) => {
     if (draft && draft.id !== po.id && !window.confirm('มีใบที่กรอกค้างไว้ยังไม่ได้บันทึก ทิ้งใบนั้นแล้วแก้ใบนี้?')) return;
@@ -90,15 +95,15 @@ export default function PurchaseOrder() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['receipts', 'รับของ'], ['stock', 'สต๊อกคลังกลาง'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย']]} />
+        <Tabs value={tab} onChange={(k) => { setTab(k); list(); }} items={[['po', 'ใบสั่งซื้อ'], ['receipts', 'รับของ'], ['stock', 'สต๊อกคลังกลาง'], ['items', 'รหัสสินค้า'], ['vendors', 'บริษัทผู้ขาย'], ['places', 'สถานที่จัดส่ง']]} />
         <Btn icon={Settings} onClick={() => setShowSetting(true)}>ตั้งค่าหัวใบ</Btn>
       </div>
       <ErrorBox>{[error, itemError].filter(Boolean).join(' · ')}</ErrorBox>
 
       {page.name === 'edit' && draft ? (
-        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting}
+        <PoEditor po={draft} setPo={setDraft} vendors={base.vendors} items={items} sources={base.sources} orders={orders} setting={base.setting} places={base.places}
           onClose={() => { if (draft.id) setPage({ name: 'po', id: draft.id }); else list(); }}
-          onNewVendor={(after) => setVendorForm({ after })}
+          onNewVendor={(after) => setVendorForm({ after })} onNewPlace={(after) => setPlaceForm({ after })}
           onSaved={async (res, mode) => { setDraft(null); toast.success({ open: `เปิด ${res.no} แล้ว สโตร์เห็นใบนี้แล้ว`, edit: `แก้ไข ${res.no} แล้ว`, draft: `บันทึกร่าง ${res.no} แล้ว` }[mode]); setPage({ name: 'po', id: res.id }); refresh(); }} />
       ) : page.name === 'po' ? (
         <PoDetail key={page.id} id={page.id} setting={base.setting} onBack={list} onEdit={editPo} onCopy={copyPo} onVendor={openVendor} onReceipt={openReceipt} onChanged={refresh} />
@@ -114,6 +119,8 @@ export default function PurchaseOrder() {
         <PoStock />
       ) : tab === 'vendors' ? (
         <PoVendors vendors={base.vendors} onOpen={openVendor} onNew={() => setVendorForm({ after: (v) => openVendor(v.id) })} onChanged={refresh} />
+      ) : tab === 'places' ? (
+        <PoPlaces places={base.places} onChanged={loadBase} />
       ) : (
         <>
           {draft && (
@@ -134,6 +141,7 @@ export default function PurchaseOrder() {
           vendorForm.after(d.vendors.find((v) => v.id === id), d.vendors);
         }} />
       )}
+      {placeForm && <PlaceForm onClose={() => setPlaceForm(null)} onSaved={async (name) => { await loadBase(); setPlaceForm(null); placeForm.after(name); }} />}
       {showSetting && <SettingForm setting={base.setting} onClose={() => setShowSetting(false)} onSaved={async () => { await loadBase(); setShowSetting(false); }} />}
     </div>
   );

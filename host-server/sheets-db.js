@@ -42,7 +42,8 @@
 //                                          saveChickenPlanSettings · savePlanItems · deletePlanItem ·
 //                                          createPlanItemTable · savePlanDone · removePlanDone ·
 //                                          savePo · stepPo · savePoVendor · importPoVendors ·
-//                                          savePoItemSources · savePoSetting · checkReceipt
+//                                          savePoItemSources · savePoSetting · checkReceipt ·
+//                                          savePoPlace · stepPoPlace
 //
 //  ⚠️ เขียนได้ต้องตั้ง env SHEETS_WRITE_KEY (หรือใช้ QCRD_WRITE_KEY เดิมก็ได้) บนเครื่องโฮสต์
 //     แล้วตั้งค่าเดียวกันบน Vercel — ไม่ตั้ง = ปิดการเขียนไว้ (อ่านได้อย่างเดียว)

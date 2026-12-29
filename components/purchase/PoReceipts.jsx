@@ -3,7 +3,7 @@ import { ArrowLeft, Pencil, Printer, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { dateLabel } from '../../lib/thaiDate';
 import { RECEIPT_STATUS, calcPo, lineAmount, stockNote } from '../../lib/purchaseCalc.mjs';
-import { PAPER_CSS, printPaper } from './PoPaper';
+import { PAPER_CSS, printPaper } from './paper';
 import { Btn, Card, ErrorBox, Field, LinkBtn, Loading, Modal, Timeline, getPurchase, inputCls, money, monthStart, postPurchase, priceText, qtyText, todayIso } from './ui';
 
 /* ใบรับของ — สโตร์เป็นคนรับและยกเลิก (เว็บสโตร์) ฝั่งออฟฟิศยืนยัน หรือแก้ยอดแล้วยืนยัน ยอดถึงเข้าสต๊อก */

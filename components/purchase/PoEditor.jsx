@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Search, X } from 'lucide-react';
-import { VAT_TYPES, calcPo, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
-import { useBranches } from '../../lib/useBranches';
+import { PLACE_STOCK, VAT_TYPES, calcPo, lineAmount, placeLine, toNum } from '../../lib/purchaseCalc.mjs';
 import PoPaper from './PoPaper';
 import VendorPicker from './VendorPicker';
 import { Btn, Card, ErrorBox, Field, LinkBtn, addDays, inputCls, money, postPurchase, priceText, qtyText, todayIso } from './ui';
 
-const SHIP_FIXED = ['คลังกลาง', 'ครัวกลาง'];
 const newReqId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 /** บรรทัดใหม่จากวัตถุดิบ — ผูกกับบริษัทนี้แล้ว = ดึงหน่วยซื้อ/ราคามาให้ ยังไม่ผูก = ตั้งต้นด้วยหน่วยของวัตถุดิบ */
@@ -16,11 +14,13 @@ const makeLine = (item, src, qty) => ({
 });
 
 /** ใบเปล่า · from = ใบเดิมที่จะสั่งซ้ำ (ใช้ราคาปัจจุบันที่ผูกไว้ ไม่ใช่ราคาในใบเก่า) */
-export function blankPo({ vendor, from, sourceOf } = {}) {
+export function blankPo({ vendor, from, places, sourceOf }) {
+  // สั่งซ้ำ = ส่งที่เดิม ถ้าสถานที่นั้นยังมีอยู่
+  const place = places.find((p) => p.name === from?.shipTo) || places.find((p) => p.isDefault) || places[0];
   const date = todayIso();
   const po = {
     id: null, reqId: newReqId(), no: '', rev: 0, status: 'draft', date, due: addDays(date, 1), vendorId: '', vendor: {},
-    shipTo: from?.shipTo || SHIP_FIXED[0], creditDays: 0, vat: 'ex', disc: 0, note: '', lines: [],
+    shipTo: place?.name || '', creditDays: 0, vat: 'ex', disc: 0, note: '', lines: [],
   };
   if (vendor) applyVendor(po, vendor);
   if (from) {
@@ -34,19 +34,24 @@ export function blankPo({ vendor, from, sourceOf } = {}) {
 }
 function applyVendor(po, v) {
   po.vendorId = v.id;
-  po.vendor = { name: v.name, taxId: v.taxId, branch: v.branch, address: v.address, contact: v.contact, phone: v.phone };
+  po.vendor = { code: v.code, name: v.name, taxId: v.taxId, branch: v.branch, address: v.address, contact: v.contact, phone: v.phone };
   po.creditDays = v.creditDays;
   po.vat = v.vat;
   po.due = addDays(po.date, v.leadDays);
 }
 
 /* ฟอร์มออก/แก้ใบ PO — ค่าที่กรอกอยู่ในตัวแปร po ของหน้าแม่ (เก็บสำรองไว้ในเบราว์เซอร์กันหาย) */
-export default function PoEditor({ po, setPo, vendors, items, sources, orders, setting, onClose, onSaved, onNewVendor }) {
+export default function PoEditor({ po, setPo, vendors, items, sources, orders, setting, places, onClose, onSaved, onNewVendor, onNewPlace }) {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState('');
-  const { codes: branches } = useBranches();
-  const shipOptions = [...new Set([...SHIP_FIXED, ...branches, po.shipTo])].filter(Boolean);
+
+  const isOpen = po.status === 'approved';      // แก้ใบที่เปิดไปแล้ว — บันทึกแล้วสโตร์เห็นยอดใหม่ทันที
+  // ใบที่เปิดไปแล้วใช้ที่อยู่ที่จำไว้ในใบ จนกว่าจะเลือกใหม่ (กติกาเดียวกับ shipOf ใน lib/placeSql.mjs)
+  const place = places.find((p) => p.name === po.shipTo);
+  const keepShip = !place || (isOpen && !po.shipRefresh);
+  const shipAddress = keepShip ? po.shipAddress : placeLine(place);
+  const shipStock = keepShip && po.shipStock ? po.shipStock : place?.stock;
 
   const byItem = useMemo(() => {
     const m = new Map();
@@ -85,15 +90,14 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
   const last = po.vendorId && orders.find((o) => o.vendorId === po.vendorId && o.status !== 'cancelled' && o.id !== po.id);
 
   // กรอกจำนวน/ราคาไม่ครบ ฝั่งเซิร์ฟเวอร์จะบอกเองว่าตัวไหน — ที่นี่เช็กเฉพาะที่ทำให้ส่งไปก็ไม่มีความหมาย
-  const isOpen = po.status === 'approved';      // แก้ใบที่เปิดไปแล้ว — บันทึกแล้วสโตร์เห็นยอดใหม่ทันที
   const save = async (open) => {
     if (!po.vendorId) { setError('เลือกบริษัทผู้ขายก่อน'); return; }
     if (!po.lines.length) { setError('ใส่สินค้าอย่างน้อย 1 รายการ'); return; }
     setSaving(open ? 'open' : 'draft');
     setError('');
     try {
-      const { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines } = po;
-      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines, open });
+      const { id, ver, reqId, vendorId, date, due, shipTo, shipRefresh, creditDays, vat, disc, note, lines } = po;
+      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, shipRefresh, creditDays, vat, disc, note, lines, open });
       await onSaved(res, isOpen ? 'edit' : open ? 'open' : 'draft');
     } catch (err) {
       setError(err.message);
@@ -118,13 +122,24 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
               <Field label="วันที่ออกใบ"><input type="date" className={inputCls} value={po.date} onChange={(e) => set({ date: e.target.value })} /></Field>
               <Field label="กำหนดส่ง"><input type="date" className={inputCls} value={po.due} onChange={(e) => set({ due: e.target.value })} /></Field>
               <Field label="ส่งที่">
-                <select className={inputCls} value={po.shipTo} onChange={(e) => set({ shipTo: e.target.value })}>
-                  {shipOptions.map((s) => <option key={s}>{s}</option>)}
+                <select className={inputCls} value={po.shipTo} onChange={(e) => set({ shipTo: e.target.value, shipRefresh: true })}>
+                  {!place && <option value={po.shipTo}>{po.shipTo ? `${po.shipTo} (ไม่มีในรายการแล้ว)` : 'เลือกสถานที่'}</option>}
+                  {places.map((p) => <option key={p.name}>{p.name}</option>)}
                 </select>
               </Field>
               <Field label="เครดิต (วัน)"><input type="number" min="0" className={inputCls} value={po.creditDays} onChange={(e) => set({ creditDays: e.target.value })} /></Field>
             </div>
-            <LinkBtn className="text-sm" onClick={() => onNewVendor((v, list) => pickVendor(v.id, list))}>+ เพิ่มบริษัทใหม่</LinkBtn>
+            {po.shipTo && (
+              <p className="text-xs text-slate-500 break-words">{shipAddress || (place ? 'สถานที่นี้ยังไม่ได้ใส่ที่อยู่ ในใบจะขึ้นแค่ชื่อ' : '')}{shipStock && ` · ${shipStock === 'no' ? 'รับแล้วไม่บวกสต๊อก' : `รับแล้วเข้าสต๊อก${PLACE_STOCK[shipStock]}`}`}</p>
+            )}
+            {place && keepShip && placeLine(place) !== (po.shipAddress || '') && (
+              <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
+                <span className="flex-1 min-w-[200px] break-words">ที่อยู่ของ {place.name} แก้เป็น “{placeLine(place)}” หลังเปิดใบนี้</span><Btn onClick={() => set({ shipRefresh: true })}>ใช้ที่อยู่ใหม่</Btn></div>
+            )}
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+              <LinkBtn onClick={() => onNewVendor((v, list) => pickVendor(v.id, list))}>+ เพิ่มบริษัทใหม่</LinkBtn>
+              <LinkBtn onClick={() => onNewPlace((name) => set({ shipTo: name, shipRefresh: true }))}>+ เพิ่มสถานที่จัดส่งใหม่</LinkBtn>
+            </div>
           </Card>
 
           <Card className="p-4 sm:p-5 space-y-4">
@@ -155,7 +170,7 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-500">
                   <span>สินค้าของบริษัทนี้ กดเพื่อเพิ่ม</span>
-                  {last && !po.lines.length && <LinkBtn onClick={() => set({ lines: blankPo({ from: last, vendor: vendors.find((v) => v.id === po.vendorId), sourceOf }).lines })}>สั่งเหมือน {last.no}</LinkBtn>}
+                  {last && !po.lines.length && <LinkBtn onClick={() => set({ lines: blankPo({ places, from: last, vendor: vendors.find((v) => v.id === po.vendorId), sourceOf }).lines })}>สั่งเหมือน {last.no}</LinkBtn>}
                 </div>
                 <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
                   {linked.map(({ s, item }) => (
@@ -199,7 +214,7 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
             </div>
           </Card>
         </div>
-        <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white 2xl:sticky 2xl:top-0"><PoPaper po={po} setting={setting} /></div>
+        <div className="overflow-x-auto border border-slate-200 rounded-lg shadow-sm bg-white 2xl:sticky 2xl:top-0"><PoPaper po={{ ...po, shipAddress }} setting={setting} /></div>
       </div>
     </div>
   );
