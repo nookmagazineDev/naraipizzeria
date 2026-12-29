@@ -1,5 +1,5 @@
-/* ใบสั่งซื้อและใบรับของ (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
-   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs, lib/receiptSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
+/* ใบสั่งซื้อ ใบรับของ และยอดนับคลังกลาง (จัดซื้อ → ใบสั่งซื้อ PO) — ฐาน InventoryNarai
+   ปกติไม่ต้องรันเอง ระบบสร้างให้ตอนบันทึกครั้งแรก (lib/purchaseSql.mjs, lib/receiptSql.mjs, lib/warehouseSql.mjs — แก้โครงตารางต้องแก้ทั้งสองที่)
    รันด้วย sa ครั้งเดียว เฉพาะตอนที่ login ของเว็บไม่มีสิทธิ์สร้างตาราง */
 IF OBJECT_ID(N'dbo.po_vendor', N'U') IS NULL
 CREATE TABLE dbo.po_vendor (
@@ -162,5 +162,21 @@ CREATE TABLE dbo.po_receipt_line (
   why        NVARCHAR(200) NULL,
   CONSTRAINT PK_po_receipt_line PRIMARY KEY (gr_id, seq),
   INDEX IX_po_receipt_line_item (item_key)
+);
+GO
+
+IF OBJECT_ID(N'dbo.po_stock_count', N'U') IS NULL
+CREATE TABLE dbo.po_stock_count (
+  count_id   INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_po_stock_count PRIMARY KEY,
+  item_key   NVARCHAR(50)  NOT NULL,
+  item_code  NVARCHAR(50)  NOT NULL,
+  item_name  NVARCHAR(300) NOT NULL,
+  unit       NVARCHAR(50)  NULL,
+  count_date DATE          NOT NULL,
+  qty        DECIMAL(18,4) NOT NULL,
+  note       NVARCHAR(500) NULL,
+  by_who     NVARCHAR(100) NULL,
+  at         DATETIME2(0)  NOT NULL DEFAULT (SYSDATETIME()),
+  INDEX IX_po_stock_count_item (item_key, count_date DESC, count_id DESC)
 );
 GO

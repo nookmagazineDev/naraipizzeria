@@ -1,6 +1,6 @@
 // ใบสั่งซื้อ PO · บริษัทผู้ขาย · ราคาซื้อของแต่ละรหัส (InventoryNarai.dbo.po_*)
 //
-//   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code= | receipts&from=&to= | receipt&id=
+//   GET  /api/purchase?view=base | orders&from=&to= | po&id= | vendor&id= | item&code= | receipts&from=&to= | receipt&id= | stock | stockItem&code=
 //   POST /api/purchase  { action, ... }
 //        savePo · stepPo · savePoVendor · savePoItemSources · savePoSetting · checkReceipt
 //
