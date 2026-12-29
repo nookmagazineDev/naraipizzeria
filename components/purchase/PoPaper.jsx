@@ -1,5 +1,5 @@
 import React, { forwardRef } from 'react';
-import { bahtText, calcPo, calcStore, hasAdjusted, hasAsk, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
+import { bahtText, calcPo, calcStore, hasAdjusted, isAdjusted, lineAmount, toNum } from '../../lib/purchaseCalc.mjs';
 import { dateLabel } from '../../lib/thaiDate';
 import { money, priceText, qtyText } from './ui';
 
@@ -25,17 +25,17 @@ export const PAPER_CSS = `
 .po-paper .keep{break-inside:avoid}
 .po-paper .sum{display:grid;grid-template-columns:1fr auto;gap:3px 12px;align-content:start}
 .po-paper .sum b{font-size:15.5px;border-top:1px solid #111;border-bottom:3px double #111;padding:3px 0}
-.po-paper .sig{display:grid;grid-template-columns:repeat(3,1fr);gap:26px;padding-top:56px;text-align:center}
+.po-paper .sig{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:26px;padding-top:56px;text-align:center}
 .po-paper .sig div{border-top:1px dotted #555;padding-top:5px}
 .po-paper .stamp{position:absolute;top:44%;left:50%;transform:translate(-50%,-50%) rotate(-16deg);font-size:52px;font-weight:700;color:#b91c1c;opacity:.17;border:5px solid;padding:0 24px;border-radius:12px;white-space:nowrap;pointer-events:none}
 `;
-const STAMP = { draft: 'ฉบับร่าง', wait: 'รออนุมัติ', cancelled: 'ยกเลิก' };
+const STAMP = { draft: 'ฉบับร่าง', cancelled: 'ยกเลิก' };
 
 const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
   const v = po.vendor || {};
   const c = calcPo(po);
   const lineDisc = po.lines.some((l) => toNum(l.disc));
-  const store = hasAdjusted(po) || hasAsk(po);
+  const store = hasAdjusted(po);
   return (
     <div ref={ref}>
       <style dangerouslySetInnerHTML={{ __html: PAPER_CSS }} />
@@ -85,10 +85,7 @@ const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
                 <td>{l.name}{toNum(l.conv) !== 1 && <div>1 {l.unit} = {qtyText(l.conv)} {l.stockUnit}</div>}</td>
                 <td className="r n">{qtyText(l.qty)}</td>
                 {store && (
-                  <td className="r sq">
-                    {isAdjusted(l) ? <b>{qtyText(l.storeQty)}</b> : l.askQty == null && '-'}
-                    {l.askQty != null && <div>ขอ {qtyText(l.askQty)}<br />รออนุมัติ</div>}
-                  </td>
+                  <td className="r sq">{isAdjusted(l) ? <b>{qtyText(l.storeQty)}</b> : '-'}</td>
                 )}
                 <td className="c">{l.unit}</td>
                 <td className="r n">{priceText(l.price)}</td>
@@ -117,8 +114,7 @@ const PoPaper = forwardRef(function PoPaper({ po, setting }, ref) {
             </div>
           </div>
           <div className="sig">
-            <div>ผู้จัดทำ{po.createdBy && <><br />{po.createdBy}</>}</div>
-            <div>ผู้อนุมัติ{po.approvedBy && <><br />{po.approvedBy}</>}</div>
+            <div>ผู้สั่งซื้อ{(po.openedBy || po.createdBy) && <><br />{po.openedBy || po.createdBy}</>}</div>
             <div>ผู้ขายรับทราบ</div>
           </div>
         </div>

@@ -3088,7 +3088,7 @@ export default function App() {
             {activeTab === 'branchRequisition' && <BranchRequisition />}
 
             {/* จัดซื้อ: ใบสั่งซื้อ PO · รหัสสินค้าและราคาซื้อ · บริษัทผู้ขาย (dbo.po_* ผ่าน /api/purchase) */}
-            {activeTab === 'purchaseOrder' && <PurchaseOrder me={authUser} />}
+            {activeTab === 'purchaseOrder' && <PurchaseOrder />}
 
             {/* ระบบ: จัดการผู้ใช้และสิทธิ์เมนู (InventoryNarai.dbo.app_user ผ่าน /api/users) */}
             {activeTab === 'userList' && <UserList me={authUser} />}

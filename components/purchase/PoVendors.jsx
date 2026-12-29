@@ -33,7 +33,7 @@ export default function PoVendors({ vendors, onOpen, onNew }) {
         <table className="text-sm">
           <thead className="text-xs text-slate-500 bg-slate-50"><tr>
             <th className="px-4 py-3 text-left font-medium">บริษัท</th><th className="px-4 py-3 text-left font-medium hidden md:table-cell">ผู้ติดต่อ</th>
-            <th className="px-4 py-3 text-left font-medium hidden lg:table-cell">เครดิต</th><th className="px-4 py-3 text-right font-medium hidden lg:table-cell">ใบรอรับ</th>
+            <th className="px-4 py-3 text-left font-medium hidden lg:table-cell">เครดิต</th><th className="px-4 py-3 text-right font-medium hidden lg:table-cell">ใบที่ยังไม่ครบ</th>
             <th className="px-4 py-3 text-right font-medium">ยอดซื้อปีนี้ (บาท)</th><th className="px-4 py-3 text-left font-medium hidden md:table-cell">สั่งล่าสุด</th>
           </tr></thead>
           <tbody className="divide-y divide-slate-50">
@@ -79,13 +79,13 @@ export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo
       <div className="flex flex-wrap items-center gap-3"><Btn icon={ArrowLeft} onClick={onBack}>กลับ</Btn><h2 className="text-lg font-bold text-slate-800">{vendor.name}</h2>
         {!vendor.active && <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500">เลิกใช้</span>}</div>
       <div className="flex flex-wrap gap-2">
-        {vendor.active && <Btn kind="primary" icon={Plus} onClick={onNewPo}>ออกใบ PO</Btn>}
+        {vendor.active && <Btn kind="primary" icon={Plus} onClick={onNewPo}>เปิด PO</Btn>}
         <Btn icon={Pencil} onClick={() => setEditing(true)}>แก้ไขข้อมูล</Btn>
         <Btn kind={vendor.active ? 'danger' : 'plain'} busy={busy} onClick={toggle}>{vendor.active ? 'เลิกใช้บริษัทนี้' : 'กลับมาใช้'}</Btn>
       </div>
       <ErrorBox>{error}</ErrorBox>
       <Card className="p-4 grid grid-cols-3 gap-3 text-center">
-        {[[money(vendor.yearTotal), 'ยอดซื้อปีนี้ (บาท)'], [vendor.orders, 'ใบที่สั่งซื้อแล้ว'], [vendor.open, 'ใบรอรับของ']].map(([n, t]) => (
+        {[[money(vendor.yearTotal), 'ยอดซื้อปีนี้ (บาท)'], [vendor.orders, 'ใบที่สั่งซื้อแล้ว'], [vendor.open, 'ใบที่ยังไม่ครบ']].map(([n, t]) => (
           <div key={t} className="min-w-0"><b className="block text-base sm:text-lg text-slate-900 tabular-nums break-words">{n}</b><span className="text-xs text-slate-500">{t}</span></div>
         ))}
       </Card>
@@ -119,7 +119,7 @@ export function VendorDetail({ vendor, sources, items, onBack, onNewPo, onOpenPo
               })}
             </tbody>
           </table>
-          {!mine.length && <p className="p-10 text-center text-sm text-slate-400">ยังไม่มีสินค้าผูกกับบริษัทนี้ ผูกได้ที่แท็บรหัสสินค้า หรือระบบผูกให้เองเมื่อใบ PO ได้รับอนุมัติ</p>}
+          {!mine.length && <p className="p-10 text-center text-sm text-slate-400">ยังไม่มีสินค้าผูกกับบริษัทนี้ ผูกได้ที่แท็บรหัสสินค้า หรือระบบผูกให้เองเมื่อเปิดใบ PO</p>}
         </Card>
       )}
       {editing && <VendorForm vendor={vendor} onClose={() => setEditing(false)} onSaved={async () => { setEditing(false); await onChanged(); }} />}

@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { X, Loader2 } from 'lucide-react';
 import { nudgeModal } from '../../lib/modalNudge';
 import { dateLabel } from '../../lib/thaiDate';
-import { PO_STATUS, isLate, toNum } from '../../lib/purchaseCalc.mjs';
+import { poStatusText, toNum } from '../../lib/purchaseCalc.mjs';
 
 /* ชิ้นส่วนหน้าจอที่ใช้ร่วมกันในเมนูใบสั่งซื้อ (components/purchase/*) */
 
@@ -71,20 +71,15 @@ export function Loading({ text = 'กำลังโหลด' }) {
 }
 
 const PILL = {
-  draft: 'bg-slate-100 text-slate-600', wait: 'bg-amber-100 text-amber-800', approved: 'bg-cyan-100 text-cyan-800',
-  partial: 'bg-indigo-100 text-indigo-800', done: 'bg-emerald-100 text-emerald-800', cancelled: 'bg-rose-50 text-rose-600',
+  draft: 'bg-slate-100 text-slate-600', approved: 'bg-cyan-100 text-cyan-800',
+  partial: 'bg-amber-100 text-amber-800', done: 'bg-emerald-100 text-emerald-800', cancelled: 'bg-rose-50 text-rose-600',
 };
 export function StatusPill({ po }) {
   return (
-    <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${PILL[po.status] || PILL.draft}`}>
-      {po.closed ? 'ปิดใบแล้ว' : PO_STATUS[po.status] || po.status}
+    <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${po.closed ? PILL.draft : PILL[po.status] || PILL.draft}`}>
+      {poStatusText(po)}
     </span>
   );
-}
-
-export function DueText({ po }) {
-  const late = isLate(po, todayIso());
-  return <span className={late ? 'text-rose-600 font-medium' : ''}>{dateLabel(po.due)}{late && <span className="block text-xs">เลยกำหนดส่ง</span>}</span>;
 }
 
 /** ปุ่มสลับหน้าย่อย — items = [[key, label]] */

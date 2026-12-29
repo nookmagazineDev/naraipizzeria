@@ -5,7 +5,7 @@
 //        savePo · stepPo · savePoVendor · savePoItemSources · savePoSetting · checkReceipt
 //
 // ทางไปถึงฐาน: ต่อ SQL ตรงก่อน ไม่ติดถอยไป host API /sheets/* (lib/sheetsSource.js)
-// สิทธิ์: ทุกอย่างต้องมีเมนู purchaseOrder · อนุมัติ (ใบ / ยอดที่สโตร์ขอเพิ่ม) ต้องมี approvePo เพิ่ม
+// สิทธิ์: ทุกอย่างต้องมีเมนู purchaseOrder
 import { readPurchase, writePurchase, sqlRoute } from '../../lib/sheetsSource';
 import { sessionFromRequest } from '../../lib/authToken';
 import { hasPerm } from '../../lib/permissions';
@@ -13,7 +13,6 @@ import { hasPerm } from '../../lib/permissions';
 export const config = { maxDuration: 60 };
 
 const ACTIONS = ['savePo', 'stepPo', 'savePoVendor', 'savePoItemSources', 'savePoSetting', 'checkReceipt'];
-const APPROVE_STEPS = ['approve', 'askOk', 'askNo'];
 
 function hintOf(message) {
   if (/unknown action|ตอบไม่ใช่ JSON/i.test(message)) return 'ที่เครื่องออฟฟิศรัน update-api.bat ก่อน แล้วลองใหม่';
@@ -42,9 +41,6 @@ export default async function handler(req, res) {
 
     const { action, ...body } = req.body || {};
     if (!ACTIONS.includes(action)) return res.status(400).json({ status: 'error', message: 'ไม่รู้จักคำสั่งนี้' });
-    if (action === 'stepPo' && APPROVE_STEPS.includes(body.step) && me && !hasPerm(me, 'approvePo')) {
-      return deny('บัญชีนี้ไม่มีสิทธิ์อนุมัติใบ PO');
-    }
     const data = await writePurchase(action, { ...body, by: me?.displayName || me?.username || '' });
     return res.status(200).json({ status: 'success', data });
   } catch (err) {

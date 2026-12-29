@@ -84,15 +84,16 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
   const last = po.vendorId && orders.find((o) => o.vendorId === po.vendorId && o.status !== 'cancelled' && o.id !== po.id);
 
   // กรอกจำนวน/ราคาไม่ครบ ฝั่งเซิร์ฟเวอร์จะบอกเองว่าตัวไหน — ที่นี่เช็กเฉพาะที่ทำให้ส่งไปก็ไม่มีความหมาย
-  const save = async (send) => {
+  const isOpen = po.status === 'approved';      // แก้ใบที่เปิดไปแล้ว — บันทึกแล้วสโตร์เห็นยอดใหม่ทันที
+  const save = async (open) => {
     if (!po.vendorId) { setError('เลือกบริษัทผู้ขายก่อน'); return; }
     if (!po.lines.length) { setError('ใส่สินค้าอย่างน้อย 1 รายการ'); return; }
-    setSaving(send ? 'send' : 'draft');
+    setSaving(open ? 'open' : 'draft');
     setError('');
     try {
       const { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines } = po;
-      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines, send });
-      await onSaved(res, send);
+      const res = await postPurchase('savePo', { id, ver, reqId, vendorId, date, due, shipTo, creditDays, vat, disc, note, lines, open });
+      await onSaved(res, isOpen ? 'edit' : open ? 'open' : 'draft');
     } catch (err) {
       setError(err.message);
       setSaving('');
@@ -104,7 +105,7 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <Btn icon={ArrowLeft} onClick={onClose}>กลับ</Btn>
-        <h2 className="text-lg font-bold text-slate-800">{po.id ? `แก้ไข ${po.no}` : 'ออกใบ PO ใหม่'}</h2>
+        <h2 className="text-lg font-bold text-slate-800">{po.id ? `แก้ไข ${po.no}` : 'เปิด PO ใหม่'}</h2>
       </div>
       <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_minmax(0,600px)] items-start">
         <div className="space-y-4 min-w-0">
@@ -195,8 +196,8 @@ export default function PoEditor({ po, setPo, vendors, items, sources, orders, s
             </div>
             <ErrorBox>{error}</ErrorBox>
             <div className="flex flex-wrap gap-2">
-              <Btn kind="primary" busy={saving === 'send'} disabled={Boolean(saving)} onClick={() => save(true)}>บันทึกและส่งขออนุมัติ</Btn>
-              <Btn busy={saving === 'draft'} disabled={Boolean(saving)} onClick={() => save(false)}>บันทึกร่าง</Btn>
+              <Btn kind="primary" busy={saving === 'open'} disabled={Boolean(saving)} onClick={() => save(true)}>{isOpen ? 'บันทึกการแก้ไข' : 'เปิด PO'}</Btn>
+              {!isOpen && <Btn busy={saving === 'draft'} disabled={Boolean(saving)} onClick={() => save(false)}>บันทึกร่าง</Btn>}
             </div>
           </Card>
         </div>
