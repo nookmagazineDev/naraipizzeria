@@ -23,6 +23,7 @@ const CASES = {
   },
   serverError: { status: 500, message: 'Internal error encountered.' },
   quota: { status: 429, message: 'Resource has been exhausted (e.g. check quota).' },
+  badKey: { status: 400, message: 'API key not valid. Please pass a valid API key.' },
   badArg: { status: 400, message: 'Request contains an invalid argument.' },
   noModel: { status: 404, message: 'models/gemini-x is not found for API version v1beta' },
   unknown: { status: 418, message: 'อะไรสักอย่างที่ไม่เคยเจอ' },
@@ -46,6 +47,9 @@ console.log('\nจำแนก error');
   check('404 ไม่มีโมเดลนี้ → badRequest + ขยับต่อได้',
     classifyGeminiError(CASES.noModel).badRequest && classifyGeminiError(CASES.noModel).tryNextModel);
 
+  const k = classifyGeminiError(CASES.badKey);
+  check('400 กุญแจใช้ไม่ได้ → badKey ไม่ใช่คำขอผิด และไม่ลองโมเดลอื่นให้เสียเวลา', k.badKey && !k.badRequest && !k.tryNextModel);
+
   const u = classifyGeminiError(CASES.unknown);
   check('error ที่ไม่รู้จัก → ไม่ขยับต่อ (เด้งขึ้นไปให้เห็นของจริง)', !u.tryNextModel);
 
@@ -55,6 +59,9 @@ console.log('\nจำแนก error');
 
 console.log('\nข้อความที่ผู้ใช้เห็น');
 {
+  const key = friendlyGeminiError(CASES.badKey);
+  check('กุญแจใช้ไม่ได้ → บอกให้เปลี่ยนกุญแจ ไม่ใช่ล้างบทสนทนา', key.includes('GEMINI_API_KEY') && !key.includes('ล้างบทสนทนา'), key);
+
   const over = friendlyGeminiError(CASES.overloaded);
   check('503 → เป็นภาษาไทย ไม่ใช่ข้อความดิบของ Google', isThai(over) && !over.includes('Spikes in demand'), over);
   check('503 → บอกด้วยว่าไม่ใช่โควตาของร้านหมด', over.includes('ไม่ใช่โควตาของร้านหมด'), over);
