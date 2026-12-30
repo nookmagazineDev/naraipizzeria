@@ -275,6 +275,6 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     console.error('usage-bom error:', error.message);
-    return res.status(502).json({ status: 'error', message: error.message });
+    return res.status(500).json({ status: 'error', message: error.message });
   }
 }

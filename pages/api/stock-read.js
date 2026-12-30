@@ -78,7 +78,7 @@ export default async function handler(req, res) {
     const text = await upstream.text();
     let json;
     try { json = JSON.parse(text); }
-    catch { return res.status(502).json({ status: 'error', message: 'ตอบกลับจาก GAS ไม่ใช่ JSON' }); }
+    catch { return res.status(500).json({ status: 'error', message: 'ตอบกลับจาก GAS ไม่ใช่ JSON' }); }
 
     // แคชเฉพาะตอนได้ข้อมูลจริง จะได้ไม่ค้าง error ไว้ให้คนถัดไป
     // ตอนถอยมาจาก SQL ไม่แคชเลย รอบหน้าจะได้ลองอ่านฐานใหม่ (ปกติแค่ tunnel สะดุดชั่วคราว)
@@ -90,6 +90,6 @@ export default async function handler(req, res) {
     return res.status(200).json(sqlWarning ? { ...json, source: 'sheet', warning: sqlWarning } : json);
   } catch (err) {
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(502).json({ status: 'error', message: err.message });
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 }

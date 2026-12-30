@@ -96,6 +96,6 @@ export default async function handler(req, res) {
     res.status(200).json({ status: 'success', data: { branches, logs, itemInfo } });
   } catch (err) {
     console.error('Branch requisition API error:', err.message);
-    res.status(502).json({ status: 'error', message: err.message });
+    res.status(500).json({ status: 'error', message: err.message });
   }
 }

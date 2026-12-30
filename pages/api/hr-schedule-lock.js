@@ -95,7 +95,7 @@ export default async function handler(req, res) {
   } catch (err) {
     const message = err?.message || 'ทำรายการไม่สำเร็จ';
     console.error('hr-schedule-lock API error:', message);
-    const status = err?.status && err.status < 500 ? err.status : 502;
+    const status = err?.status && err.status < 500 ? err.status : 500;
     return res.status(status).json({ status: 'error', message, hint: hintOf(message) });
   }
 }

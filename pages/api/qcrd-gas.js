@@ -68,9 +68,9 @@ export default async function handler(req, res) {
     const { status, finalUrl, text } = await callGas(body);
     let json;
     try { json = JSON.parse(text); }
-    catch { return res.status(502).json({ status: 'error', message: diagnoseGas(status, finalUrl, text, { scriptName: 'qcrd-apps-script.gs', envName: 'QCRD_GAS_URL' }) }); }
+    catch { return res.status(500).json({ status: 'error', message: diagnoseGas(status, finalUrl, text, { scriptName: 'qcrd-apps-script.gs', envName: 'QCRD_GAS_URL' }) }); }
     return res.status(200).json(json);
   } catch (err) {
-    return res.status(502).json({ status: 'error', message: err.message });
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 }

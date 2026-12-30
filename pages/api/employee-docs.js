@@ -29,7 +29,7 @@ const ACTIONS = {
 function failed(res, err, what) {
   const message = err?.message || `${what}ไม่สำเร็จ`;
   console.error('employee-docs API error:', message);
-  const status = err?.status && err.status < 500 ? err.status : 502;
+  const status = err?.status && err.status < 500 ? err.status : 500;
   return res.status(status).json({
     status: 'error',
     message,

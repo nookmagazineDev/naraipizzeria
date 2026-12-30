@@ -53,7 +53,7 @@ export default async function handler(req, res) {
   } catch (err) {
     const message = err?.message || 'แก้ตารางงานไม่สำเร็จ';
     console.error('hr-schedule-edit API error:', message);
-    const status = err?.status && err.status < 500 ? err.status : 502;
+    const status = err?.status && err.status < 500 ? err.status : 500;
     return res.status(status).json({
       status: 'error',
       message,

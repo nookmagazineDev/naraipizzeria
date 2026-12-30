@@ -61,7 +61,7 @@ export default async function handler(req, res) {
       });
     } catch (err) {
       console.error('Plan API error:', err.message);
-      return res.status(502).json({
+      return res.status(500).json({
         status: 'error',
         message: `อ่านข้อมูลไม่ได้ทุกทาง — POS: ${posErr.message} · สำเนา: ${err.message}`,
       });

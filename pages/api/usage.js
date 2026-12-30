@@ -87,7 +87,7 @@ export default async function handler(req, res) {
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
     if (start === -1 || end === -1) {
-      return res.status(502).json({ status: 'error', message: 'รูปแบบข้อมูลจาก Google Sheet ไม่ถูกต้อง' });
+      return res.status(500).json({ status: 'error', message: 'รูปแบบข้อมูลจาก Google Sheet ไม่ถูกต้อง' });
     }
 
     const parsed = JSON.parse(text.substring(start, end + 1));

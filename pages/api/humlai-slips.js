@@ -40,10 +40,10 @@ async function hostJson(pathname, timeoutMs = 55000) {
   let j = null;
   try { j = JSON.parse(text); } catch { /* ไม่ใช่ JSON */ }
   if (r.status === 404 && !(j && j.message)) {
-    throw Object.assign(new Error('host API ยังไม่มี /humlai/slip* (HTTP 404) — เครื่องออฟฟิศรันโค้ดเก่าอยู่ ที่เครื่องนั้นสั่ง git pull แล้วรัน start-narai.ps1 -Restart'), { status: 502 });
+    throw Object.assign(new Error('host API ยังไม่มี /humlai/slip* (HTTP 404) — เครื่องออฟฟิศรันโค้ดเก่าอยู่ ที่เครื่องนั้นสั่ง git pull แล้วรัน start-narai.ps1 -Restart'), { status: 500 });
   }
-  if (!j) throw Object.assign(new Error(`host API ตอบกลับไม่ใช่ JSON (HTTP ${r.status})`), { status: 502 });
-  if (!r.ok || j.status === 'error') throw Object.assign(new Error(j.message || `HTTP ${r.status}`), { status: r.status < 500 ? r.status : 502 });
+  if (!j) throw Object.assign(new Error(`host API ตอบกลับไม่ใช่ JSON (HTTP ${r.status})`), { status: 500 });
+  if (!r.ok || j.status === 'error') throw Object.assign(new Error(j.message || `HTTP ${r.status}`), { status: r.status < 500 ? r.status : 500 });
   return j;
 }
 
@@ -58,7 +58,7 @@ async function readBills(qs) {
     headers: { 'ngrok-skip-browser-warning': 'true' },
   }).catch((err) => { throw explainHostError(err, { base: STORE_API_BASE, timeoutMs }); });
   const body = await r.json().catch(() => null);
-  if (!r.ok) throw Object.assign(new Error(body?.error || body?.message || `ดึงบิลไม่ได้ (HTTP ${r.status})`), { status: 502 });
+  if (!r.ok) throw Object.assign(new Error(body?.error || body?.message || `ดึงบิลไม่ได้ (HTTP ${r.status})`), { status: 500 });
   return (Array.isArray(body?.data) ? body.data : []).map(b => ({
     outletID: b.outletID, branchCode: b.branchCode, orderNumber: b.checkID, at: b.date,
     total: Number(b.billTotal) || 0, transfer: Number(b.qr) || 0, cash: Number(b.cash) || 0,
@@ -89,7 +89,7 @@ export default async function handler(req, res) {
       if (!r.ok || !/^image\//i.test(type)) {
         let message = `ดึงรูปสลิปไม่ได้ (HTTP ${r.status})`;
         try { message = (await r.json()).message || message; } catch { /* ไม่ใช่ JSON */ }
-        return res.status(r.status === 404 ? 404 : 502).json({ status: 'error', message });
+        return res.status(r.status === 404 ? 404 : 500).json({ status: 'error', message });
       }
       res.setHeader('Content-Type', type);
       return res.status(200).send(Buffer.from(await r.arrayBuffer()));
@@ -115,6 +115,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ status: 'success', slips: j.slips || [], truncated: !!j.truncated, ready: j.ready !== false });
   } catch (err) {
     console.error('humlai-slips API error:', err.message);
-    return res.status(err.status || 502).json({ status: 'error', message: err.message });
+    return res.status(err.status || 500).json({ status: 'error', message: err.message });
   }
 }

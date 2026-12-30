@@ -28,6 +28,6 @@ export default async function handler(req, res) {
     return res.status(200).send(Buffer.from(await r.arrayBuffer()));
   } catch (err) {
     console.error('employee-file:', err.message);
-    return res.status(502).json({ status: 'error', message: err.message });
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 }

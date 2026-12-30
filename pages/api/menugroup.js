@@ -78,6 +78,6 @@ export default async function handler(req, res) {
     res.status(200).json(await groupsFromSheet());
   } catch (err) {
     console.error('Menu group API error:', err.message);
-    res.status(502).json({ error: err.message });
+    res.status(500).json({ error: err.message });
   }
 }
