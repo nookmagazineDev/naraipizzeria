@@ -24,7 +24,7 @@ const STORE_API = process.env.STORE_API_BASE || 'https://api.khanoykorshabu.com'
 // GAS ค่าใช้จ่าย/พนักงาน (ตัวเดียวกับ proxy) — ส่วนชีท Google อยู่ในทะเบียน SHEETS ด้านล่าง
 const EXPENSE_GAS = process.env.EXPENSE_GAS_URL || 'https://script.google.com/macros/s/AKfycbwcRP65mAO0jWusYr1OfcgxpW8GU7yv0t85VcnQ3ShTjEROaXCF2d3MNo_VffNho6Y/exec';
 const HR_GAS = 'https://script.google.com/macros/s/AKfycbwIOFT32mCznuUzCpLZnyBrYrjkdYRskUdVEVXEkP2CeMNd2qzT7dAqd7Vfsz2ZKbF2Fw/exec';
-const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 // ลำดับ fallback เมื่อโมเดลหลักโควตาเต็ม (429) — เริ่มใหม่ทั้งบทสนทนากับโมเดลถัดไป
 // (thoughtSignature ผูกกับโมเดล ใช้ข้ามรุ่นไม่ได้ จึงต้อง restart ไม่ใช่สลับกลางคัน)
@@ -1481,7 +1481,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   if (!GEMINI_KEY) {
     return res.status(503).json({
-      error: 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY — ขอ key ฟรีที่ aistudio.google.com/apikey แล้วใส่ใน Environment Variables ของ Vercel',
+      error: 'ยังไม่ได้ตั้งค่า GEMINI_API_KEY — ขอ key ฟรีที่ aistudio.google.com/apikey แล้วใส่ในไฟล์ .env ของเว็บออฟฟิศ และรีสตาร์ตเว็บ',
     });
   }
 
