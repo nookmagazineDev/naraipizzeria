@@ -62,7 +62,7 @@ export default async function handler(req, res) {
       console.error(`expense-gas: ทำงานกับ SQL ไม่ได้ (${sqlRoute()}):`, err.message);
       if (!READ_ACTIONS[action]) {
         // การเขียนห้ามถอยไปชีท — บอกไปตรง ๆ ว่าบันทึกไม่สำเร็จ ดีกว่าเขียนคนละที่กับที่หน้าเว็บอ่าน
-        return res.status(502).json({
+        return res.status(500).json({
           status: 'error',
           message:
             `บันทึกลง SQL ไม่สำเร็จ (${err.message}) — ยังไม่ได้บันทึกอะไรลงไป ` +
@@ -78,7 +78,7 @@ export default async function handler(req, res) {
   }
   try {
     const { json, error } = await callGas(JSON.stringify(payload));
-    if (error) return res.status(502).json({ status: 'error', message: gasFailed(error, sqlError) });
+    if (error) return res.status(500).json({ status: 'error', message: gasFailed(error, sqlError) });
     // ข้อมูลจากชีทเป็นของเก่า (ชีทหยุดรับข้อมูลตั้งแต่ย้ายเข้า SQL) — ต้องบอกหน้าเว็บให้ขึ้นป้ายเตือน
     // ไม่งั้นคนเห็นแค่ว่า "ข้อมูลไม่อัพเดท / ของเดือนหลัง ๆ หายไป" โดยไม่รู้ว่ากำลังดูชีทอยู่
     if (json && typeof json === 'object' && json.status === 'success') {
@@ -86,7 +86,7 @@ export default async function handler(req, res) {
     }
     return res.status(200).json(json);
   } catch (err) {
-    return res.status(502).json({ status: 'error', message: gasFailed(err.message, sqlError) });
+    return res.status(500).json({ status: 'error', message: gasFailed(err.message, sqlError) });
   }
 }
 

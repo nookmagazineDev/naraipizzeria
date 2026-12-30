@@ -147,6 +147,6 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     console.error('stock-month-end error:', error.message);
-    return res.status(error.badRequest ? 400 : 502).json({ status: 'error', message: error.message });
+    return res.status(error.badRequest ? 400 : 500).json({ status: 'error', message: error.message });
   }
 }

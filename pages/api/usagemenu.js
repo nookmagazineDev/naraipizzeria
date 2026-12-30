@@ -31,7 +31,7 @@ export default async function handler(req, res) {
     const url = `${USAGE_API_BASE}/usagebymenu?branch=${encodeURIComponent(branchKey)}&start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}`;
     const r = await fetch(url);
     if (!r.ok) {
-      return res.status(502).json({ status: 'error', message: `Office API Error: ${r.status}` });
+      return res.status(500).json({ status: 'error', message: `Office API Error: ${r.status}` });
     }
     const payload = await r.json();
     return res.status(200).json({ status: 'success', data: (payload && payload.data) ? payload.data : {} });

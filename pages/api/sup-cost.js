@@ -128,6 +128,6 @@ export default async function handler(req, res) {
   } catch (err) {
     console.error('sup-cost error:', err);
     const msg = err.name === 'AbortError' ? 'Google Sheet ตอบช้าเกินไป ลองใหม่อีกครั้ง' : err.message;
-    return res.status(502).json({ status: 'error', message: msg });
+    return res.status(500).json({ status: 'error', message: msg });
   }
 }

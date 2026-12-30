@@ -122,6 +122,6 @@ export default async function handler(req, res) {
     return bad(res, `ไม่รู้จัก view=${view} (ใช้ได้: all | sales | detail | expense | activity | schema | diag)`);
   } catch (err) {
     console.error('franchise API error:', err.message);
-    return res.status(502).json({ status: 'error', message: err.message });
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 }

@@ -254,6 +254,6 @@ export default async function handler(req, res) {
     console.error('attendance API error:', err.message);
     // แยกสาเหตุให้หน้าเว็บขึ้นวิธีแก้ถูกจุด: host API ล่ม vs ต่อ SQL ตรงไม่ได้
     const code = err.code || 'ZK_CONNECT_FAILED';
-    return res.status(502).json({ status: 'error', code, message: err.message || 'ดึงข้อมูลการสแกนไม่สำเร็จ' });
+    return res.status(500).json({ status: 'error', code, message: err.message || 'ดึงข้อมูลการสแกนไม่สำเร็จ' });
   }
 }

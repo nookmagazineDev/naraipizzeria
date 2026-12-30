@@ -206,7 +206,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     console.error('hr-schedule API error:', err.message);
-    return res.status(502).json({
+    return res.status(500).json({
       status: 'error',
       code: 'HR_SCHEDULE_UNREACHABLE',
       message: err.message || 'ดึงตารางงานไม่สำเร็จ',

@@ -10,7 +10,7 @@
 
 // ค่าใช้จ่ายอื่นๆ / แพลนสั่งของ ย้ายเข้า SQL แล้ว (SHEETS_SOURCE=sql) ส่วนพนักงานยังอยู่ที่ชีท
 // เครื่องมือของ AI ต้องอ่านที่เดียวกับหน้าเว็บ ไม่งั้น AI จะตอบจากข้อมูลคนละที่กับที่หน้าเว็บแสดง
-import { usingSql as usingSheetsSql, readExpenses, readPlan, readEmployees } from '../../lib/sheetsSource';
+import { usingSql as usingSheetsSql, readExpenses, readPlan, readEmployees, readBranchRegistry } from '../../lib/sheetsSource';
 // QC/RD ก็เหมือนกัน — พอเปิด QCRD_SOURCE=sql หน้า QC/RD อ่านจาก dbo.qcrd_* แล้ว
 // ถ้า AI ยังอ่านชีทอยู่ AI จะตอบด้วยเมนู/วัตถุดิบที่หน้าเว็บลบหรือแก้ไปแล้ว
 import { usingSql as usingQcrdSql, fetchQcrdSql } from '../../lib/qcrdSource';
@@ -42,6 +42,23 @@ let OUTLETS = Object.fromEntries(
 let BRANCH_TO_OUTLET = Object.fromEntries(
   Object.entries(OUTLETS).map(([id, name]) => [name.toUpperCase(), parseInt(id)])
 );
+
+// ชื่อเต็มของสาขา (รหัส → ชื่อ) จากช่อง "ชื่อสาขา" ในทะเบียน — คนถามด้วยชื่อห้าง ไม่ใช่รหัส
+let BRANCH_NAMES = {};
+let namesAt = 0;
+async function refreshBranchNames() {
+  if (Date.now() - namesAt < 5 * 60 * 1000) return;
+  try {
+    const list = await readBranchRegistry();
+    BRANCH_NAMES = Object.fromEntries(
+      list.filter((b) => b.code && String(b.name || '').trim()).map((b) => [String(b.code).toUpperCase(), String(b.name).trim()]));
+    namesAt = Date.now();
+  } catch (err) {
+    console.error('ai-chat: อ่านชื่อสาขาไม่ได้ ใช้แต่รหัส:', err.message);
+  }
+}
+const branchListText = () =>
+  Object.values(OUTLETS).map((c) => (BRANCH_NAMES[c.toUpperCase()] ? `${c} (${BRANCH_NAMES[c.toUpperCase()]})` : c)).join(', ');
 
 /** ดึงทะเบียนสาขาล่าสุดมาทับตารางข้างบน — branchOutletMap() แคชไว้ 5 นาทีอยู่แล้ว ไม่หนัก */
 async function refreshOutlets() {
@@ -1471,7 +1488,7 @@ export default async function handler(req, res) {
   const deadline = Date.now() + CHAT_BUDGET_MS;
   const left = () => deadline - Date.now();
   try {
-    await refreshOutlets();   // ทะเบียนสาขาล่าสุด ก่อนเริ่มตอบคำถามที่อ้างชื่อสาขา
+    await Promise.all([refreshOutlets(), refreshBranchNames()]);   // ทะเบียนสาขาล่าสุด ก่อนเริ่มตอบคำถามที่อ้างชื่อสาขา
     const { messages } = req.body || {};
     if (!Array.isArray(messages) || !messages.length) {
       return res.status(400).json({ error: 'ต้องส่ง messages' });
@@ -1482,7 +1499,8 @@ export default async function handler(req, res) {
       `คุณคือ "AI NARAI" ผู้ช่วยวิเคราะห์ข้อมูลร้านอาหาร Narai Pizzeria ตอบเป็นภาษาไทย กระชับ ชัดเจน ` +
       `วันนี้คือ ${today} (ปี ค.ศ.) ข้อมูลทั้งหมดต้องมาจากเครื่องมือที่ให้ไว้เท่านั้น ห้ามเดาตัวเลขเอง ` +
       `ถ้าผู้ใช้ไม่ระบุช่วงวันที่ ให้ตีความอย่างสมเหตุผล (เช่น "เดือนนี้" = วันที่ 1 ของเดือนถึงวันนี้) และบอกช่วงที่ใช้ในคำตอบ ` +
-      `สาขาที่มี: ${Object.values(OUTLETS).join(', ')} ` +
+      `สาขาที่มี: ${branchListText()} — ในเครื่องมือให้ส่งรหัสสาขา ไม่ใช่ชื่อ ` +
+      `ถ้าผู้ใช้ถามด้วยชื่อสาขาหรือชื่อห้างที่ไม่มีในรายการนี้ ห้ามเดารหัสเอง ให้ถามกลับว่าหมายถึงรหัสไหน ` +
       `เมื่อแสดงตัวเลขเงินให้ใส่ comma และหน่วยบาท ถ้าเหมาะสมให้จัดเป็นตาราง markdown\n\n` +
       `แหล่งข้อมูล: (1) ยอดขายจริงจากฐานข้อมูล POS (2) Google Sheet ของทีม — ต้นทุนเมนู/สูตร BOM/วัตถุดิบ, ` +
       `สต๊อกคงเหลือ, แพลนสั่งของ, ใบเบิกสาขา, ค่าใช้จ่าย, พนักงาน ` +
@@ -1624,11 +1642,12 @@ export default async function handler(req, res) {
         }
       }
     }
-    return res.status(502).json({ error: friendlyGeminiError(lastErr) });
+    return res.status(500).json({ error: friendlyGeminiError(lastErr) });
   } catch (err) {
     console.error('AI chat error:', err.message);
-    if (err.chatTimeout) return res.status(504).json({ error: TIMEOUT_MSG });
-    return res.status(502).json({ error: friendlyGeminiError(err) });
+    // ห้ามตอบ 502/504 — Cloudflare เอาหน้า error ของตัวเองมาทับ ข้อความนี้จะไม่ถึงผู้ใช้
+    if (err.chatTimeout) return res.status(503).json({ error: TIMEOUT_MSG });
+    return res.status(500).json({ error: friendlyGeminiError(err) });
   }
 }
 

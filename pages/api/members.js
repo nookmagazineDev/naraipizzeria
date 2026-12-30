@@ -34,7 +34,7 @@ export default async function handler(req, res) {
     });
     // host-server รุ่นเก่ายังไม่มีเส้นนี้ — บอกวิธีแก้ ไม่ใช่ขึ้นแค่ 404
     if (upstream.status === 404) {
-      return res.status(502).json({
+      return res.status(500).json({
         error: 'host-server ที่เครื่องออฟฟิศยังไม่มีเมนูค้นหาสมาชิก — ที่เครื่องนั้น git pull แล้ว host-server\\start-narai.ps1 -Restart -NoTunnel',
       });
     }
@@ -45,6 +45,6 @@ export default async function handler(req, res) {
       ? err
       : explainHostError(err, { base: STORE_API_BASE, timeoutMs: 55000 });
     console.error('Members API proxy error:', explained.message);
-    return res.status(502).json({ error: explained.message });
+    return res.status(500).json({ error: explained.message });
   }
 }

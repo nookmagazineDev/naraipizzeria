@@ -26,7 +26,7 @@ const txt = (v) => (v == null ? '' : String(v).trim());
 function failed(res, err) {
   const message = err?.message || 'ทำรายการไม่สำเร็จ';
   console.error('employee-hr API error:', message);
-  const status = err?.status && err.status < 500 ? err.status : 502;
+  const status = err?.status && err.status < 500 ? err.status : 500;
   return res.status(status).json({
     status: 'error',
     message,

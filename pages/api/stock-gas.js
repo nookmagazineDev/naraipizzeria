@@ -25,7 +25,7 @@ async function handleEmployee(action, payload, res) {
     return res.status(200).json({ status: 'success', source: HR_EMPLOYEE_TABLE, data });
   } catch (err) {
     console.error(`stock-gas: ${action} กับ ${HR_EMPLOYEE_TABLE} ไม่ได้ (${sqlRoute()}):`, err.message);
-    return res.status(err.badRequest ? 400 : 502).json({
+    return res.status(err.badRequest ? 400 : 500).json({
       status: 'error',
       message: action === 'saveEmployee'
         ? `บันทึกข้อมูลพนักงานไม่สำเร็จ: ${err.message}`
@@ -145,14 +145,14 @@ export default async function handler(req, res) {
     try { json = JSON.parse(text); }
     catch {
       if (!isReadAction(body)) {
-        return res.status(502).json({ status: 'error', message: diagnoseGas(status, finalUrl, text, DIAG) });
+        return res.status(500).json({ status: 'error', message: diagnoseGas(status, finalUrl, text, DIAG) });
       }
       // อ่านอย่างเดียว — พักสักครู่แล้วลองอีกรอบเดียว ไม่ใช่วนซ้ำ
       await new Promise(r => setTimeout(r, 1200));
       ({ status, finalUrl, text } = await callGas(body));
       try { json = JSON.parse(text); }
       catch {
-        return res.status(502).json({
+        return res.status(500).json({
           status: 'error',
           message: `${diagnoseGas(status, finalUrl, text, DIAG)} (ลองใหม่แล้วสองครั้ง)`,
         });
@@ -160,6 +160,6 @@ export default async function handler(req, res) {
     }
     return res.status(200).json(json);
   } catch (err) {
-    return res.status(502).json({ status: 'error', message: err.message });
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 }

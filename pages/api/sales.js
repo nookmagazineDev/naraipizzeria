@@ -38,6 +38,6 @@ export default async function handler(req, res) {
       ? err
       : explainHostError(err, { base: STORE_API_BASE, timeoutMs: 55000 });
     console.error('Sales API proxy error:', explained.message);
-    return res.status(502).json({ error: explained.message });
+    return res.status(500).json({ error: explained.message });
   }
 }

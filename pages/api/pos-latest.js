@@ -47,6 +47,6 @@ export default async function handler(req, res) {
   } catch (err) {
     const explained = err?.explained ? err : explainHostError(err, { base, timeoutMs: 55000 });
     console.error('pos-latest proxy error:', explained.message);
-    return res.status(502).json({ base, error: explained.message });
+    return res.status(500).json({ base, error: explained.message });
   }
 }

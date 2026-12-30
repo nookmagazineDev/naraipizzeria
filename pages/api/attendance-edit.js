@@ -39,7 +39,7 @@ function hintOf(message) {
   return undefined;
 }
 
-function failed(res, err, status = 502) {
+function failed(res, err, status = 500) {
   const message = err?.message || 'ทำรายการไม่สำเร็จ';
   console.error('attendance-edit API error:', message);
   return res.status(err?.badRequest ? 400 : status).json({

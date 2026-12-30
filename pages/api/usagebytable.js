@@ -65,6 +65,6 @@ export default async function handler(req, res) {
     return res.status(200).json({ status: 'success', data });
   } catch (error) {
     console.error('usagebytable error:', error);
-    return res.status(502).json({ status: 'error', message: error.message });
+    return res.status(500).json({ status: 'error', message: error.message });
   }
 }

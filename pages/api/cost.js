@@ -74,6 +74,6 @@ export default async function handler(req, res) {
     res.status(200).json(await costFromSheet());
   } catch (err) {
     console.error('Cost API error:', err.message);
-    res.status(502).json({ error: err.message });
+    res.status(500).json({ error: err.message });
   }
 }

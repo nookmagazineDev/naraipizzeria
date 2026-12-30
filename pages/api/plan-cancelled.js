@@ -19,7 +19,7 @@ export default async function handler(req, res) {
     rows = await readPlanCancelled();
   } catch (err) {
     console.error('plan-cancelled: อ่าน SQL ไม่ได้:', err?.message);
-    return res.status(502).json({
+    return res.status(500).json({
       status: 'error',
       message: `อ่านรายการใบที่ยกเลิกไม่ได้ (${err?.message}) — ใบที่สาขายกเลิกอาจยังถูกนับอยู่`,
     });

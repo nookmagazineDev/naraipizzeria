@@ -38,6 +38,6 @@ export default async function handler(req, res) {
   } catch (err) {
     const message = err?.message || 'ทำรายการไม่สำเร็จ';
     console.error('plan-done error:', message);
-    return res.status(err?.badRequest ? 400 : 502).json({ status: 'error', message, hint: hintOf(message), route: sqlRoute() });
+    return res.status(err?.badRequest ? 400 : 500).json({ status: 'error', message, hint: hintOf(message), route: sqlRoute() });
   }
 }

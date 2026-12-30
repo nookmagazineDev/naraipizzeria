@@ -137,7 +137,7 @@ export default async function handler(req, res) {
     warnings.push(`ดึงยอดเบิกจากระบบ inventory ไม่ได้: ${wd.reason?.message || 'ไม่ทราบสาเหตุ'}`);
   }
   if (warnings.length === 2) {
-    return res.status(502).json({ status: 'error', message: warnings.join(' · ') });
+    return res.status(500).json({ status: 'error', message: warnings.join(' · ') });
   }
 
   res.setHeader('Cache-Control', 'no-store');

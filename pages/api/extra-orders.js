@@ -246,6 +246,6 @@ export default async function handler(req, res) {
     res.status(200).json({ sales, details });
   } catch (err) {
     console.error('Extra-orders API error:', err.message);
-    res.status(502).json({ error: err.message, sales: [], details: [] });
+    res.status(500).json({ error: err.message, sales: [], details: [] });
   }
 }
